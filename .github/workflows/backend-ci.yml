@@ -1,0 +1,38 @@
+name: backend-ci
+
+on:
+  # PR에서는 paths 필터 없이 항상 실행해요.
+  # build가 필수 체크라서, 필터가 있으면 backend를 안 건드린 PR이 '대기 중'으로 머지가 막혀요.
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build
+        run: ./gradlew build --no-daemon

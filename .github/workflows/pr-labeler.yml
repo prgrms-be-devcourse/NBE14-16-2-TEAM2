@@ -1,0 +1,16 @@
+name: pr-labeler
+
+# pull_request_target: base 브랜치의 설정으로 실행돼서 라벨을 쓸 권한을 가져요.
+# PR 코드를 체크아웃하거나 실행하지 않으니 안전해요. (체크아웃 단계를 추가하지 마세요)
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@v7

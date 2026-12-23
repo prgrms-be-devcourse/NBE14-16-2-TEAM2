@@ -1,0 +1,48 @@
+name: jira-sync
+# Privileged code is always from protected develop, never a PR head or artifact.
+on:
+  workflow_run:
+    workflows: [jira-checks]
+    types: [completed]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Replay one verified PR (number only)'
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  synchronize:
+    if: >-
+      github.repository == 'prgrms-be-devcourse/NBE14-16-2-TEAM2'
+      && github.ref == 'refs/heads/develop'
+      && (github.event_name != 'workflow_run'
+        || (github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+          && (github.event.workflow_run.event == 'push'
+            || github.event.workflow_run.event == 'pull_request')))
+    # Serialize Jira writes across event types (including late/repeated events).
+    # Keep pending runs rather than replacing them with newer events.
+    concurrency:
+      group: hedge-jira-writes
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: jira-automation
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify GitHub activity and synchronize Jira
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JIRA_USER_EMAIL: ${{ secrets.JIRA_USER_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          JIRA_REVIEW_STATUS: ${{ vars.JIRA_REVIEW_STATUS }}
+        run: python3 .github/scripts/jira_sync.py sync

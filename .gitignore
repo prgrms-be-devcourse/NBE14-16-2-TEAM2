@@ -1,0 +1,50 @@
+### 시크릿 (절대 커밋 금지) ###
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+### OS ###
+.DS_Store
+Thumbs.db
+
+### IDE ###
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+
+### Java / Gradle (backend) ###
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+bin/
+!**/src/main/**/bin/
+!**/src/test/**/bin/
+HELP.md
+
+### Node / Expo (app) ###
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+/app/android/
+/app/ios/
+
+### Docker 볼륨 ###
+infra/data/

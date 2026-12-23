@@ -1,0 +1,16 @@
+{
+  "name": "hedge-dev-tools",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "prepare": "husky",
+    "test:commitlint": "node scripts/commitlint.test.mjs"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.2.4",
+    "husky": "9.1.7"
+  }
+}
