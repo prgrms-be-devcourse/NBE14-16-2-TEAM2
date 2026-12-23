@@ -1,6 +1,6 @@
 ## 관련 이슈
-- Jira: [HEDGE-번호](https://wonseok3662.atlassian.net/browse/HEDGE-번호)
-<!-- 실제 티켓 번호로 교체. 기존 GitHub 이슈 작업만 기존 closes #번호 사용 -->
+- Jira: [HEDGEV2-번호](https://wonseok3662.atlassian.net/browse/HEDGEV2-번호)
+<!-- 실제 HEDGEV2 티켓 번호로 교체. 기존 프로젝트 티켓 번호는 사용하지 않아요. -->
 
 ## 변경 내용
 - 
@@ -12,5 +12,5 @@
 - [ ] base 브랜치가 `develop`이에요
 - [ ] 변경 범위의 테스트를 확인했어요 (백엔드: `./gradlew build`, 앱: 실행 확인, 인프라: 해당 검증 명령)
 - [ ] 시크릿(.env, 키)이 커밋에 없어요
-- [ ] 코어(`agent-core`)·커머스(`commerce`)에 식생활 전용 코드를 넣지 않았어요
-- [ ] 쓰기 도구는 APPROVED Task에서만 실행돼요 (해당 시)
+- [ ] 에이전트 코어에 개별 플러그인의 도메인 로직을 넣지 않았어요 (해당 시)
+- [ ] 외부 앱의 쓰기 행동은 사용자 승인 후 워커에서만 실행돼요 (해당 시)
