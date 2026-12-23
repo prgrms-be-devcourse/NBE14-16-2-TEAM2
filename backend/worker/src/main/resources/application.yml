@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: hedge-worker
+  config:
+    import: classpath:hedge-common.yml
+  main:
+    web-application-type: none # 워커는 웹 서버를 띄우지 않음
+
+db-scheduler:
+  threads: 5
+  polling-interval: 1s # 기본 10초. 채팅 응답이 늦어지지 않게 단축
+  polling-strategy: lock-and-fetch # FOR UPDATE SKIP LOCKED로 가져옴. 기본값 fetch는 사용하지 않음
+  polling-strategy-lower-limit-fraction-of-threads: 0.5
+  polling-strategy-upper-limit-fraction-of-threads: 1.0 # 처리할 수 있는 만큼만 가져옴
+  always-persist-timestamp-in-utc: true # MySQL 필수 설정
+  shutdown-max-wait: 30s # 종료할 때 실행 중인 작업을 기다리는 시간. 기본 30분

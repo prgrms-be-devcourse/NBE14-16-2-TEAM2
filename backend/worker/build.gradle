@@ -1,0 +1,13 @@
+// 실행 모듈: 작업 큐 처리와 예약 실행. 웹 서버는 띄우지 않음
+apply plugin: 'org.springframework.boot'
+
+dependencies {
+    implementation project(':agent-core')
+
+    implementation "com.github.kagkarlsson:db-scheduler-spring-boot-4-starter:${dbSchedulerVersion}"
+
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-mysql'
+    testImplementation 'org.awaitility:awaitility'
+}

@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: hedge-api
+  config:
+    import: classpath:hedge-common.yml
+
+server:
+  port: ${API_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health # 서버와 DB 상태 확인용. 다른 정보는 공개하지 않음

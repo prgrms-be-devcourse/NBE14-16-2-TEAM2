@@ -1,0 +1,21 @@
+# api와 worker가 함께 쓰는 설정. 각 application.yml에서 불러옴
+spring:
+  config:
+    # 루트의 .env를 읽음. 실행 위치(루트, backend, backend/api)에 따라 경로가 달라 세 곳 확인
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+      - optional:file:../../.env[.properties]
+  datasource:
+    # 접속 시간대를 UTC로 고정. 컴퓨터 시간대와 상관없이 같은 시각 저장
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:hedge}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    username: ${DB_USERNAME:hedge}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate # 테이블은 db/migration의 SQL로만 변경. 엔티티와 다르면 실행 중단
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC

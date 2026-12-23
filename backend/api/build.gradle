@@ -1,0 +1,22 @@
+// 실행 모듈: REST API와 인증. 오래 걸리는 일은 직접 하지 않고 작업 큐에 등록
+apply plugin: 'org.springframework.boot'
+
+dependencies {
+    implementation project(':agent-core')
+
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.testcontainers:testcontainers-mysql'
+}
+
+// bootRun은 개발용 실행이라 local 프로필 고정. 배포용 jar에는 적용되지 않음
+tasks.named('bootRun') {
+    systemProperty 'spring.profiles.active', 'local'
+}
