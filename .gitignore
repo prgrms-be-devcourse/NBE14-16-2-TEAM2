@@ -48,3 +48,7 @@ yarn-error.*
 
 ### Docker 볼륨 ###
 infra/data/
+
+### Python automation tests ###
+__pycache__/
+*.py[cod]

@@ -1,5 +1,5 @@
 # 브랜치 접두어로 PR 라벨을 자동으로 붙여요 (actions/labeler)
-# 브랜치 규칙: 타입/#이슈번호-내용  예) feat/#12-fridge-auto-register
+# 브랜치 규칙: 타입/HEDGEV2-번호-내용  예) feat/HEDGEV2-12-be-todo-list
 
 feat:
   - head-branch: ['^feat/']
