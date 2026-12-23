@@ -1,0 +1,6 @@
+// 에이전트, 작업과 승인, 웹 읽기. api와 worker가 함께 쓰는 코드
+dependencies {
+    api project(':common')
+    api 'org.springframework.ai:spring-ai-client-chat'
+    api "com.github.kagkarlsson:db-scheduler:${dbSchedulerVersion}"
+}
