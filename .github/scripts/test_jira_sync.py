@@ -8,11 +8,11 @@ import jira_sync as j
 REF = "refs/heads/develop"
 HEAD = "a" * 40
 MERGE = "b" * 40
-BRANCH = "chore/HEDGE-1-infra-jira-sync"
+BRANCH = "chore/HEDGEV2-1-infra-jira-sync"
 
 
 def pr_record(draft=False, merged=False, state="open", number=13):
-    return {"number": number, "title": "[HEDGE-1] chore: test",
+    return {"number": number, "title": "[HEDGEV2-1] chore: test",
             "head": {"ref": BRANCH, "sha": HEAD, "repo": {"full_name": j.REPO}},
             "base": {"ref": "develop", "repo": {"full_name": j.REPO}},
             "state": state, "draft": draft, "merged": merged,
@@ -69,21 +69,45 @@ class FakeGitHub:
 
 class Rules(unittest.TestCase):
     def test_title_valid(self):
-        self.assertEqual(j.pr_key("feat/HEDGE-12-be-test", "[HEDGE-12] feat: good"), "HEDGE-12")
+        self.assertEqual(j.pr_key("feat/HEDGEV2-12-be-test", "[HEDGEV2-12] feat: good"), "HEDGEV2-12")
 
-    def test_legacy(self):
-        self.assertIsNone(j.pr_key("feat/#12-test", "feat: test"))
-        self.assertIsNone(j.pr_key("develop", "Release"))
+    def test_legacy_and_ticketless_rejected(self):
+        for branch, title in [
+            ("feat/#12-test", "feat: test"),
+            ("develop", "Release"),
+            ("feat/HEDGE-1-test", "[HEDGE-1] feat: old project"),
+            ("feat/HEDGEV2-1-test", "[HEDGE-1] feat: old title"),
+            ("feat/HEDGE-1-test", "[HEDGEV2-1] feat: old branch"),
+            (j.BOOTSTRAP_BRANCH, j.BOOTSTRAP_TITLE),
+        ]:
+            with self.subTest(branch=branch, title=title), self.assertRaises(j.SyncError):
+                j.pr_key(branch, title)
+
+    def test_old_branch_event_never_reaches_api(self):
+        for source in ("push", "pull_request"):
+            event = run_event(source)
+            event["workflow_run"]["head_branch"] = "chore/HEDGE-1-infra-jira-sync"
+            gh = FakeGitHub()
+            self.assertIsNone(j.plan("workflow_run", event, gh, REF, MERGE))
+            self.assertFalse(gh.calls)
+
+    def test_manual_replay_rejects_old_project(self):
+        for merged in (False, True):
+            pr = pr_record(state="closed" if merged else "open", merged=merged)
+            pr["head"]["ref"] = "chore/HEDGE-1-infra-jira-sync"
+            pr["title"] = "[HEDGE-1] chore: old project"
+            with self.assertRaises(j.SyncError):
+                j.plan("workflow_dispatch", replay_event(), FakeGitHub(pr), REF, MERGE)
 
     def test_invalid(self):
-        for branch, title in [("feat/HEDGE-12-be-test", "[HEDGE-99] feat: wrong"),
-                              ("feat/HEDGE-12-be-test", "feat: no key"),
-                              ("feat/HEDGE-12-be-test", "[HEDGE-12]feat: no space"),
-                              ("feat/HEDGE-0-be-test", "[HEDGE-0] feat: zero"),
-                              ("feat/HEDGE-12-be-test", "[HEDGE-12] feat: "),
-                              ("feat/HEDGE-12-be-test", "[HEDGE-12] feat: ok\n::error::"),
-                              ("feat/HEDGE-12-be-test;echo", "[HEDGE-12] feat: test"),
-                              ("feat/#12-test", "[HEDGE-12] feat: test")]:
+        for branch, title in [("feat/HEDGEV2-12-be-test", "[HEDGEV2-99] feat: wrong"),
+                              ("feat/HEDGEV2-12-be-test", "feat: no key"),
+                              ("feat/HEDGEV2-12-be-test", "[HEDGEV2-12]feat: no space"),
+                              ("feat/HEDGEV2-0-be-test", "[HEDGEV2-0] feat: zero"),
+                              ("feat/HEDGEV2-12-be-test", "[HEDGEV2-12] feat: "),
+                              ("feat/HEDGEV2-12-be-test", "[HEDGEV2-12] feat: ok\n::error::"),
+                              ("feat/HEDGEV2-12-be-test;echo", "[HEDGEV2-12] feat: test"),
+                              ("feat/#12-test", "[HEDGEV2-12] feat: test")]:
             with self.subTest(branch=branch, title=title), self.assertRaises(j.SyncError):
                 j.pr_key(branch, title)
 
@@ -92,7 +116,7 @@ class Rules(unittest.TestCase):
             with self.subTest(conclusion=conclusion):
                 self.assertIsNone(j.plan("workflow_run", run_event(), FakeGitHub(job="first-push", conclusion=conclusion), REF, MERGE))
         self.assertEqual(j.plan("workflow_run", run_event(), FakeGitHub(job="first-push"), REF, MERGE),
-                         ("HEDGE-1", j.PROGRESS, None))
+                         ("HEDGEV2-1", j.PROGRESS, None))
 
     def test_first_push_wrong_source(self):
         for field, value in [("event", "workflow_dispatch"), ("conclusion", "failure"), ("name", "other"),
@@ -122,11 +146,11 @@ class Rules(unittest.TestCase):
     def test_open_and_review(self):
         env = run_event("pull_request")
         gh = FakeGitHub()
-        self.assertEqual(j.plan("workflow_run", env, gh, REF, MERGE), ("HEDGE-1", j.PROGRESS, 13))
-        self.assertEqual(j.plan("workflow_run", env, gh, REF, MERGE, "리뷰 중"), ("HEDGE-1", "리뷰 중", 13))
+        self.assertEqual(j.plan("workflow_run", env, gh, REF, MERGE), ("HEDGEV2-1", j.PROGRESS, 13))
+        self.assertEqual(j.plan("workflow_run", env, gh, REF, MERGE, "리뷰 중"), ("HEDGEV2-1", "리뷰 중", 13))
         self.assertIn("/actions/runs/7/attempts/2/jobs?per_page=100", gh.calls)
         self.assertIn("/pulls/13", gh.calls)
-        self.assertTrue(any("head=prgrms-be-devcourse%3Achore%2FHEDGE-1-" in p for p in gh.calls))
+        self.assertTrue(any("head=prgrms-be-devcourse%3Achore%2FHEDGEV2-1-" in p for p in gh.calls))
 
     def test_open_requires_title_proof(self):
         for job, conclusion in [("first-push", "success"), ("title-check", "failure"), ("title-check", "skipped")]:
@@ -164,20 +188,20 @@ class Rules(unittest.TestCase):
 
     def test_open_validates_live_title(self):
         pr = pr_record()
-        pr["title"] = "[HEDGE-99] chore: mismatch"
+        pr["title"] = "[HEDGEV2-99] chore: mismatch"
         with self.assertRaises(j.SyncError):
             j.plan("workflow_run", run_event("pull_request"), FakeGitHub(pr), REF, MERGE)
 
     def test_merge_verified_squash(self):
         gh = FakeGitHub(pr_record(state="closed", merged=True))
-        self.assertEqual(j.plan("push", push_event(), gh, REF, MERGE), ("HEDGE-1", j.DONE, 13))
+        self.assertEqual(j.plan("push", push_event(), gh, REF, MERGE), ("HEDGEV2-1", j.DONE, 13))
         self.assertIn(f"/commits/{MERGE}/pulls?per_page=100", gh.calls)
 
     def test_merge_index_delay_and_no_match(self):
         gh = FakeGitHub(pr_record(state="closed", merged=True))
         gh.index_delays = 2
         wait = Mock()
-        self.assertEqual(j.merged_action(gh, MERGE, None, wait), ("HEDGE-1", j.DONE, 13))
+        self.assertEqual(j.merged_action(gh, MERGE, None, wait), ("HEDGEV2-1", j.DONE, 13))
         self.assertEqual(wait.call_count, 2)
         for pr in [pr_record(state="closed"), pr_record(), pr_record(state="closed", merged=True)]:
             if pr["merged"]:
@@ -185,13 +209,17 @@ class Rules(unittest.TestCase):
             with self.subTest(pr=pr), self.assertRaisesRegex(j.SyncError, "No verified"):
                 j.merged_action(FakeGitHub(pr), MERGE, None, Mock())
 
-    def test_merged_fork_and_legacy_skipped(self):
+    def test_merged_fork_and_bootstrap_skipped(self):
         pr = pr_record(state="closed", merged=True)
         pr["head"]["repo"]["full_name"] = "fork/repo"
         self.assertIsNone(j.merged_action(FakeGitHub(pr), MERGE, None, Mock()))
         pr = pr_record(state="closed", merged=True)
-        pr["head"]["ref"], pr["title"] = "feat/legacy", "feat: legacy"
+        pr["head"]["ref"], pr["title"] = j.BOOTSTRAP_BRANCH, j.BOOTSTRAP_TITLE
         self.assertIsNone(j.merged_action(FakeGitHub(pr), MERGE, None, Mock()))
+        self.assertIsNone(j.plan("workflow_dispatch", replay_event(), FakeGitHub(pr), REF, MERGE))
+        pr["head"]["ref"], pr["title"] = "feat/legacy", "feat: legacy"
+        with self.assertRaises(j.SyncError):
+            j.merged_action(FakeGitHub(pr), MERGE, None, Mock())
 
     def test_dont_trust_push_payload(self):
         for field, value in [("ref", "refs/heads/main"), ("after", HEAD), ("forced", True),
@@ -209,9 +237,9 @@ class Rules(unittest.TestCase):
                 j.plan("workflow_dispatch", replay_event(number), gh, REF, MERGE)
             self.assertFalse(gh.calls)
         self.assertEqual(j.plan("workflow_dispatch", replay_event(), FakeGitHub(), REF, MERGE),
-                         ("HEDGE-1", j.PROGRESS, 13))
+                         ("HEDGEV2-1", j.PROGRESS, 13))
         self.assertEqual(j.plan("workflow_dispatch", replay_event(), FakeGitHub(pr_record(state="closed", merged=True)), REF, MERGE),
-                         ("HEDGE-1", j.DONE, 13))
+                         ("HEDGEV2-1", j.DONE, 13))
         self.assertIsNone(j.plan("workflow_dispatch", replay_event(), FakeGitHub(pr_record(state="closed")), REF, MERGE))
 
     def test_invalid_or_mismatched_number(self):
@@ -240,13 +268,14 @@ class Rules(unittest.TestCase):
 
 
 class FakeJira:
-    def __init__(self, state=j.TODO, project="HEDGE", allowed=(j.PROGRESS, j.DONE, "리뷰 중")):
+    def __init__(self, state=j.TODO, project="HEDGEV2", allowed=(j.PROGRESS, j.DONE, "리뷰 중"), project_id=j.PROJECT_ID, issue_key="HEDGEV2-1"):
         self.state, self.project, self.allowed = state, project, allowed
+        self.project_id, self.issue_key = project_id, issue_key
         self.calls, self.links = [], {}
     def request(self, method, path, body=None):
         self.calls.append((method, path, body))
         if path.endswith("?fields=status,project"):
-            return {"key": "HEDGE-1", "fields": {"project": {"key": self.project}, "status": {"name": self.state}}}
+            return {"key": self.issue_key, "fields": {"project": {"key": self.project, "id": self.project_id}, "status": {"name": self.state}}}
         if method == "GET" and path.endswith("/transitions"):
             return {"transitions": [{"id": str(i), "to": {"name": s}} for i, s in enumerate(self.allowed)]}
         if method == "POST" and path.endswith("/transitions"):
@@ -258,54 +287,58 @@ class FakeJira:
 class Sync(unittest.TestCase):
     def test_start(self):
         fake = FakeJira()
-        j.synchronize(fake, "HEDGE-1", j.PROGRESS)
+        j.synchronize(fake, "HEDGEV2-1", j.PROGRESS)
         self.assertEqual(fake.state, j.PROGRESS)
         self.assertEqual(len(fake.calls), 3)
 
     def test_duplicate_and_late_push(self):
         fake = FakeJira(j.DONE)
-        j.synchronize(fake, "HEDGE-1", j.PROGRESS)
+        j.synchronize(fake, "HEDGEV2-1", j.PROGRESS)
         self.assertEqual(len(fake.calls), 1)
         self.assertEqual(fake.state, j.DONE)
 
     def test_pr_links_upsert(self):
         fake = FakeJira()
         for _ in range(2):
-            j.synchronize(fake, "HEDGE-1", j.PROGRESS, 13)
+            j.synchronize(fake, "HEDGEV2-1", j.PROGRESS, 13)
         self.assertEqual(len(fake.links), 1)
         self.assertEqual(list(fake.links.values())[0]["url"], f"https://github.com/{j.REPO}/pull/13")
 
     def test_review_and_done(self):
         fake = FakeJira(j.PROGRESS)
-        j.synchronize(fake, "HEDGE-1", "리뷰 중", 13, review="리뷰 중")
+        j.synchronize(fake, "HEDGEV2-1", "리뷰 중", 13, review="리뷰 중")
         self.assertEqual(fake.state, "리뷰 중")
-        j.synchronize(fake, "HEDGE-1", j.DONE, 13, review="리뷰 중")
+        j.synchronize(fake, "HEDGEV2-1", j.DONE, 13, review="리뷰 중")
         self.assertEqual(fake.state, j.DONE)
 
     def test_other_project_no_write(self):
-        fake = FakeJira(project="OTHER")
-        with self.assertRaises(j.SyncError):
-            j.synchronize(fake, "HEDGE-1", j.DONE, 13)
-        self.assertEqual(len(fake.calls), 1)
+        for fake in (FakeJira(project="OTHER"), FakeJira(project="HEDGE"),
+                     FakeJira(project_id="99999"), FakeJira(project_id=None),
+                     FakeJira(issue_key="HEDGE-1")):
+            with self.subTest(project=fake.project, project_id=fake.project_id, key=fake.issue_key):
+                with self.assertRaises(j.SyncError):
+                    j.synchronize(fake, "HEDGEV2-1", j.DONE, 13)
+                self.assertEqual([c[0] for c in fake.calls], ["GET"])
 
     def test_unknown_state_no_transition(self):
         fake = FakeJira("보류")
         with self.assertRaises(j.SyncError):
-            j.synchronize(fake, "HEDGE-1", j.DONE, 13)
+            j.synchronize(fake, "HEDGEV2-1", j.DONE, 13)
         self.assertEqual(len(fake.calls), 1)
 
     def test_no_unique_transition(self):
         for allowed in [(), (j.PROGRESS, j.PROGRESS)]:
             fake = FakeJira(allowed=allowed)
             with self.assertRaises(j.SyncError):
-                j.synchronize(fake, "HEDGE-1", j.PROGRESS)
+                j.synchronize(fake, "HEDGEV2-1", j.PROGRESS)
             self.assertFalse(any(call[0] == "POST" for call in fake.calls))
 
     def test_invalid_key_never_calls(self):
-        fake = FakeJira()
-        with self.assertRaises(j.SyncError):
-            j.synchronize(fake, "OTHER-1", j.DONE)
-        self.assertFalse(fake.calls)
+        for key in ("OTHER-1", "HEDGE-1", "hedgev2-1", "HEDGEV2-0", "HEDGEV2-01", "HEDGEV2-1/evil"):
+            fake = FakeJira()
+            with self.subTest(key=key), self.assertRaises(j.SyncError):
+                j.synchronize(fake, key, j.DONE)
+            self.assertFalse(fake.calls)
 
     def test_api_rejects_redirect(self):
         self.assertIsNone(j.NoRedirect().redirect_request(None, None, 302, "", {}, "https://bad.example"))
@@ -313,7 +346,7 @@ class Sync(unittest.TestCase):
         api.opener = Mock()
         api.opener.open.side_effect = HTTPError("https://example.invalid", 403, "FAKE", {}, None)
         with self.assertRaisesRegex(j.SyncError, "403"):
-            api.request("GET", "/issue/HEDGE-1")
+            api.request("GET", "/issue/HEDGEV2-1")
         self.assertEqual(api.opener.open.call_count, 1)
 
 

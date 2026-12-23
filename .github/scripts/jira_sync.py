@@ -1,4 +1,4 @@
-"""HEDGE-only Jira REST integration. No third-party Python dependencies."""
+"""HEDGEV2-only Jira REST integration. No third-party Python dependencies."""
 import argparse
 import base64
 import json
@@ -12,9 +12,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPO = "prgrms-be-devcourse/NBE14-16-2-TEAM2"
 API = "https://api.atlassian.com/ex/jira/61d7239b-1dc4-41a5-a9b2-969821b4078d/rest/api/3"
+PROJECT_KEY = "HEDGEV2"
+PROJECT_ID = "10034"
+BOOTSTRAP_BRANCH = "chore/hedgev2-collaboration-bootstrap"
+BOOTSTRAP_TITLE = "chore: HEDGEV2 협업 설정 초기화"
 TYPES = r"feat|fix|refactor|docs|test|chore"
-BRANCH = re.compile(rf"(?:{TYPES})/(HEDGE-[1-9][0-9]*)-[a-z0-9][a-z0-9-]*")
-TITLE = re.compile(rf"\[(HEDGE-[1-9][0-9]*)\] (?:{TYPES}): \S[^\r\n]*")
+BRANCH = re.compile(rf"(?:{TYPES})/(HEDGEV2-[1-9][0-9]*)-[a-z0-9][a-z0-9-]*")
+TITLE = re.compile(rf"\[(HEDGEV2-[1-9][0-9]*)\] (?:{TYPES}): \S[^\r\n]*")
 TODO, PROGRESS, DONE = "할 일", "진행 중", "완료"
 
 
@@ -28,13 +32,11 @@ def branch_key(branch):
 
 
 def pr_key(branch, title):
-    # Existing GitHub-issue PRs can finish unchanged. New HEDGE work must match.
-    if "HEDGE-" not in branch.upper() and "HEDGE-" not in title.upper():
-        return None
+    # New repository: no legacy or ticketless PRs in the normal flow.
     key = branch_key(branch)
     match = TITLE.fullmatch(title)
     if not key or not match or key != match.group(1):
-        raise SyncError("Use matching HEDGE branch and PR title: [HEDGE-1] chore: summary")
+        raise SyncError("Use matching HEDGEV2 branch and PR title: [HEDGEV2-1] chore: summary")
     return key
 
 
@@ -62,14 +64,17 @@ def pr_action(pr, review=None):
             return None
         if not valid_sha(pr.get("merge_commit_sha")):
             raise SyncError("Merged PR is missing a valid merge commit SHA")
+        # The initial configuration PR predates the first Jira ticket.
+        # Recognize only that exact merged PR shape; never write Jira for it.
+        if (pr["head"].get("ref") == BOOTSTRAP_BRANCH
+                and pr.get("title") == BOOTSTRAP_TITLE):
+            return None
         target = DONE
     elif pr.get("state") == "open" and pr.get("draft") is False and pr.get("merged") is False:
         target = review or PROGRESS
     else:
         return None
     key = pr_key(pr["head"].get("ref", ""), pr.get("title", ""))
-    if not key:
-        return None
     number = pr.get("number")
     if not positive_int(number):
         raise SyncError("Invalid PR number")
@@ -226,7 +231,7 @@ class Jira:
 
 
 def synchronize(jira, key, target, number=None, review=None):
-    if not re.fullmatch(r"HEDGE-[1-9][0-9]*", key):
+    if not re.fullmatch(r"HEDGEV2-[1-9][0-9]*", key):
         raise SyncError("Invalid issue key")
     states = [TODO, PROGRESS] + ([review] if review else []) + [DONE]
     if len(states) != len(set(states)) or target not in states:
@@ -234,8 +239,9 @@ def synchronize(jira, key, target, number=None, review=None):
     path = f"/issue/{key}"
     issue = jira.request("GET", path + "?fields=status,project")
     fields = issue["fields"]
-    if issue["key"] != key or fields["project"]["key"] != "HEDGE":
-        raise SyncError("Issue does not belong to HEDGE")
+    if (issue["key"] != key or fields["project"]["key"] != PROJECT_KEY
+            or fields["project"].get("id") != PROJECT_ID):
+        raise SyncError("Issue does not belong to HEDGEV2")
     current = fields["status"]["name"]
     if current not in states:
         raise SyncError("Unknown Jira status; no transition performed")
@@ -267,7 +273,7 @@ def main():
     if args.mode == "check":
         pr = event["pull_request"]
         key = pr_key(pr["head"]["ref"], pr["title"])
-        print(f"{key}: title/branch valid" if key else "Legacy PR: Jira validation skipped")
+        print(f"{key}: title/branch valid")
         return
     review = os.environ.get("JIRA_REVIEW_STATUS") or None
     gh_token = os.environ.get("GH_TOKEN")
@@ -276,7 +282,7 @@ def main():
     action = plan(os.environ["GITHUB_EVENT_NAME"], event, GitHub(gh_token),
                   os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"], review)
     if action is None:
-        print("No eligible HEDGE action")
+        print("No eligible HEDGEV2 action")
         return
     email, token = os.environ.get("JIRA_USER_EMAIL"), os.environ.get("JIRA_API_TOKEN")
     if not email or not token:
