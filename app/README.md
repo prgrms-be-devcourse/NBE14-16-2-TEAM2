@@ -27,6 +27,8 @@ cp .env.example .env
 
 PC의 와이파이 IP는 macOS에서 `ipconfig getifaddr en0`, Windows에서 `ipconfig`로 확인합니다. 실제 폰에서 `localhost`는 PC가 아니라 폰 자신을 가리킵니다.
 
+앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 설정 탭의 **브라우저 열기**에서 신청서를 읽고 제출해 볼 수 있습니다.
+
 **3. 앱 실행하기** (`app` 폴더에서)
 
 ```bash

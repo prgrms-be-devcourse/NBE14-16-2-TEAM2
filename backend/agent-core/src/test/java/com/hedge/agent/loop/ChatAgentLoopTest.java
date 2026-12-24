@@ -115,9 +115,10 @@ class ChatAgentLoopTest {
     }
 
     @Test
-    @DisplayName("제출 직전에 화면이나 값이 달라졌으면 다시 읽고 새로 승인받음")
+    @DisplayName("제출 직전에 화면이나 값이 달라졌거나 기한이 지났으면 다시 읽고 새로 승인받음")
     void asksAgainWhenScreenChanged() {
-        for (ToolErrorCode error : List.of(ToolErrorCode.SCREEN_CHANGED, ToolErrorCode.VALUE_MISMATCH)) {
+        for (ToolErrorCode error : List.of(
+            ToolErrorCode.SCREEN_CHANGED, ToolErrorCode.VALUE_MISMATCH, ToolErrorCode.COMMAND_EXPIRED)) {
             history.clear();
             approvedAndFilled();
             fail(ActCall.click(6), error);
@@ -129,6 +130,23 @@ class ChatAgentLoopTest {
     }
 
     @Test
+    @DisplayName("읽기 명령의 기한만 지났으면 승인을 그대로 두고 다시 읽어 이어 감")
+    void keepsApprovalWhenReadExpired() {
+        approvedAndFilled();
+        fail(new ReadCall(null), ToolErrorCode.COMMAND_EXPIRED);
+        assertThat(runFake("신청해 줘")).isEqualTo(new RunOnPhone(new ReadCall(null)));
+        finish(new ReadCall(null), FILLED);
+        assertThat(runFake("신청해 줘")).isEqualTo(new RunOnPhone(ActCall.click(6)));
+
+        // 제출한 뒤 확인하는 읽기
+        finish(ActCall.click(6), COMPLETED);
+        fail(new ReadCall(null), ToolErrorCode.COMMAND_EXPIRED);
+        assertThat(runFake("신청해 줘")).isEqualTo(new RunOnPhone(new ReadCall(null)));
+        finish(new ReadCall(null), COMPLETED);
+        assertThat(((AskUser) runFake("신청해 줘")).call().status()).isEqualTo(Status.DONE);
+    }
+
+    @Test
     @DisplayName("제출이 반영됐는지 모르면 다시 누르지 않고, 읽은 뒤 사용자에게 확인을 부탁함")
     void neverResubmitsUnknownResult() {
         approvedAndFilled();
@@ -137,6 +155,22 @@ class ChatAgentLoopTest {
 
         finish(new ReadCall(null), FILLED);
         assertThat(((AskUser) runFake("신청해 줘")).call().type()).isEqualTo(AskCall.Type.QUESTION);
+    }
+
+    @Test
+    @DisplayName("칸의 이름이 겹치거나 없고, 제출 대상이 적혀 있지 않으면 승인을 요청하지 않고 사용자에게 넘김")
+    void handsOffUnclearForm() {
+        for (String form : List.of(
+            "[1] 연락처 입력칸: 비어 있음\n[2] 연락처 입력칸: 비어 있음\n[3] 신청 버튼 (제출 대상: 모임 신청)",
+            "[1] 이름 없음 입력칸: 비어 있음\n[2] 신청 버튼 (제출 대상: 모임 신청)",
+            "[1] 이름 입력칸: 비어 있음\n[2] 신청 버튼")) {
+            history.clear();
+            finish(ActCall.open(URL), page(form));
+
+            AskCall handoff = ((AskUser) runFake("신청해 줘")).call();
+            assertThat(handoff.type()).isEqualTo(AskCall.Type.HANDOFF);
+            assertThat(handoff.handoffReason()).isEqualTo(AskCall.HandoffReason.BLOCKED);
+        }
     }
 
     @Test

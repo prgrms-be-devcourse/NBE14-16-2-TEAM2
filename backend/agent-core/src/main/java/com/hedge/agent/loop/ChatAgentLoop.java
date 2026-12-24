@@ -49,12 +49,15 @@ public class ChatAgentLoop implements AgentLoop {
         항목 번호는 화면이 바뀔 때마다 달라지므로 항상 가장 최근 화면의 번호를 씁니다.
         - 제출한 뒤에는 read로 화면을 다시 읽어 반영됐는지 확인하고 ask의 RESULT로 끝냅니다. \
         확인할 수 없으면 성공이나 실패로 단정하지 말고 QUESTION으로 확인을 부탁합니다.
-        - 비밀번호, 본인 인증, CAPTCHA, 결제가 필요하거나 이름이 같은 칸이 여러 개면 ask의 HANDOFF로 넘깁니다.
+        - 비밀번호, 본인 인증, CAPTCHA, 결제가 필요하면 ask의 HANDOFF로 넘깁니다.
+        - 입력할 칸의 이름이 다른 칸과 같거나 '이름 없음'이면, 또는 누를 버튼에 제출 대상이 적혀 있지 않으면 \
+        추측해서 PLAN을 만들지 말고 HANDOFF(BLOCKED)로 넘깁니다.
 
         도구가 실패하면 errorCode에 따라 처리합니다.
         - ELEMENT_NOT_FOUND: 화면을 다시 읽고 번호를 다시 고릅니다.
         - SCREEN_CHANGED, VALUE_MISMATCH, NOT_APPROVED: 화면을 다시 읽고 새 PLAN으로 다시 승인받습니다.
         - RESULT_UNKNOWN: 같은 행동을 다시 하지 않고 화면을 먼저 읽습니다.
+        - COMMAND_EXPIRED: 기한이 지나 실행되지 않았습니다. 화면을 다시 읽고, 입력이나 제출이었으면 새 PLAN으로 다시 승인받습니다.
         - SITE_NOT_ALLOWED: 그 주소를 다시 열지 않습니다.
         - PAGE_LOAD_FAILED: 한 번만 더 시도하고, 안 되면 사용자에게 알립니다.
         - INVALID_INPUT: message를 보고 입력을 고칩니다.
