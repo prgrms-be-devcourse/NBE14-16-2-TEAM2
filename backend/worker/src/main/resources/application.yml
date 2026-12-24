@@ -13,4 +13,6 @@ db-scheduler:
   polling-strategy-lower-limit-fraction-of-threads: 0.5
   polling-strategy-upper-limit-fraction-of-threads: 1.0 # 처리할 수 있는 만큼만 가져옴
   always-persist-timestamp-in-utc: true # MySQL 필수 설정
+  heartbeat-interval: 10s # 기본 5분. 워커가 죽은 것을 30분이 아니라 약 1분 뒤에 알아내 다시 실행
+  missed-heartbeats-limit: 6
   shutdown-max-wait: 30s # 종료할 때 실행 중인 작업을 기다리는 시간. 기본 30분
