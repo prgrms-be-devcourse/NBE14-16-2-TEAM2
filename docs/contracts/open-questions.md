@@ -21,10 +21,10 @@
 | Q8 | 사이트 허용을 해제할 때 부를 메서드 | C | B | 12/27 | 결정 | B가 엔티티와 해제 서비스의 인터페이스를 12/27까지 공유 |
 | Q9 | 연습용 페이지 배포 | C | A, B, D | 01/03 | 담당 미정 | HTTPS로 배포하는 것만 합의. 담당과 방식은 정해야 함 |
 | Q10 | 이름이 같은 칸이 있는 폼 | A, C | B, D | 12/29 | 결정 | 당분간 `HANDOFF`로 넘김. 키는 12/29 뒤에 A가 제안 |
-| Q11 | 명령이 실패했을 때 C와 D가 답할 코드 | C | B, D | 12/24 | 확인 중 | |
-| Q12 | 제출 대상(`expectedTarget`)이 없는 제출 명령 | C | B, D | 12/29 | 확인 중 | |
+| Q11 | 명령이 실패했을 때 C와 D가 답할 코드 | C | B, D | 12/24 | 결정 | 화면 비교는 C만 함. 알 수 없는 실패는 읽기면 `PAGE_LOAD_FAILED`, 쓰기면 `RESULT_UNKNOWN` |
+| Q12 | 제출 대상(`expectedTarget`)이 없는 제출 명령 | C | B, D | 12/29 | 결정 | C는 누르지 않고 `SCREEN_CHANGED`로 답함. B도 그런 명령을 보내지 않음 |
 
-Q1~Q10에 대한 A, B, D의 답은 모두 [PR #9](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/9)에 있습니다. `결정`한 안건 중 계약과 관련된 내용은 계약 1.1.0의 문서와 예제에 반영했습니다. **노션 명세에는 아직 반영하지 않았습니다.**
+Q1~Q10에 대한 A, B, D의 답은 모두 [PR #9](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/9)에 있습니다. `결정`한 안건 중 계약과 관련된 내용은 계약 1.1.0의 문서와 예제에 반영했습니다. Q11, Q12의 답은 [PR #21](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/21)에 있고 계약 1.2.0에 반영했습니다. **노션 명세에는 아직 반영하지 않았습니다.**
 
 Q6과 Q10은 [PR #7의 리뷰](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/7)에서 계약 변경으로 논의하기로 한 내용입니다.
 
@@ -121,9 +121,11 @@ Q6과 Q10은 [PR #7의 리뷰](https://github.com/prgrms-be-devcourse/NBE14-16-2
 | 페이지를 열지 못함 | D | `PAGE_LOAD_FAILED` | 명령을 시작하기 전이면 `PAGE_LOAD_FAILED`, 시작한 뒤면 `RESULT_UNKNOWN` |
 | 스크립트가 10초 안에 답하지 않음 | D | `PAGE_LOAD_FAILED` | `RESULT_UNKNOWN` |
 | 스크립트에서 예상하지 못한 오류가 남 | C | `PAGE_LOAD_FAILED` | `RESULT_UNKNOWN` |
+| 누른 뒤 15초 안에 화면이 멈추지 않음 (제출은 새 페이지가 열리지 않은 경우 포함, D 제안) | D | `PAGE_LOAD_FAILED` | `RESULT_UNKNOWN` |
 | 누른 뒤 이어서 실행한 `READ`가 실패함 | D | C가 답한 코드 그대로 | `RESULT_UNKNOWN` |
 
   - **`SCREEN_CHANGED`와 `ELEMENT_NOT_FOUND`는 이렇게 나눕니다.** 읽은 뒤 주소, 항목(번호·종류·이름), 제출 대상 중 하나라도 바뀌었으면 `SCREEN_CHANGED`입니다. 항목이 사라진 것도 포함합니다. 화면은 그대로인데 명령의 번호가 없거나 종류가 맞지 않으면 `ELEMENT_NOT_FOUND`입니다. 칸의 값만 바뀐 것은 화면이 바뀐 것으로 보지 않습니다.
+- **결정:** 위 내용대로 합니다. C는 HEDGEV2-26, D는 HEDGEV2-29에서 구현합니다.
 
 ## Q12. 제출 대상(`expectedTarget`)이 없는 제출 명령
 
@@ -132,3 +134,5 @@ Q6과 Q10은 [PR #7의 리뷰](https://github.com/prgrms-be-devcourse/NBE14-16-2
   - 누를 항목이 제출 버튼인데 `expectedTarget`이 없으면 C는 누르지 않고 `SCREEN_CHANGED`로 답합니다.
   - `expectedTarget`이 있는데 누를 항목이 제출 버튼이 아니거나 제출 대상을 확인할 수 없을 때도 같습니다.
   - B는 제출하는 `CLICK`마다 승인할 때 저장한 `expectedTarget`을 넣습니다. 검색처럼 `GET`으로 보내는 폼도 같습니다.
+  - B도 `expectedTarget`이 없는 제출 `CLICK`은 보내지 않습니다. 빠진 채로 보내면 다시 승인받아도 같은 실패가 반복될 수 있습니다. (A 제안)
+- **결정:** 위 내용대로 합니다. B가 보내지 않더라도 C의 실행 직전 확인은 유지합니다. C는 HEDGEV2-26에서 구현합니다.

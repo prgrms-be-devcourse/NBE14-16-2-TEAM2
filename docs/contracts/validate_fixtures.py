@@ -85,6 +85,7 @@ def validate(data):
             validate_screen(result["screen"], keys_screen)
     require(data["negativeResults"]["commandExpired"] == {"status": "FAILED", "errorCode": "COMMAND_EXPIRED", "screen": None}, "Expired command")
     require(data["negativeResults"]["unknown"]["screen"] is None, "Unknown result has no screen")
+    require(data["negativeResults"]["pageLoadFailed"] == {"status": "FAILED", "errorCode": "PAGE_LOAD_FAILED", "screen": None}, "Unreadable page")
     require(commands[-1]["type"] == "READ" and not commands[-1]["isWrite"], "Reconciliation is read-only")
     require(data["cards"]["RESULT"]["fields"] == plan["fields"], "Result card values")
     require(data["cards"]["RESULT"]["status"] == "DONE", "Happy-path result status")
@@ -95,6 +96,7 @@ def check_rejects_corrupt_examples(data):
         ("unapproved input", lambda x: x["commands"][2].update(value="다른 값")),
         ("screen mismatch", lambda x: x["commands"][3].update(screenCommandId=501)),
         ("changed target", lambda x: x["commands"][4]["expectedTarget"].update(contextLabel="다른 신청 대상")),
+        ("missing submit target", lambda x: x["commands"][4].update(expectedTarget=None)),
         ("missing key", lambda x: x["commands"][2].pop("planVersion")),
         ("input label", lambda x: x["commands"][2].update(label="이메일")),
         ("item label", lambda x: x["commandResults"]["502"]["screen"]["items"][0].update(label="이메일")),
@@ -116,4 +118,4 @@ if __name__ == "__main__":
     validate(fixtures)
     check_rejects_corrupt_examples(fixtures)
     print("PASS: contract fixture keys, enums, approval, approved values, screen chain, target and failure cases")
-    print("PASS: 10 corrupted fixture rejection checks")
+    print("PASS: 11 corrupted fixture rejection checks")
