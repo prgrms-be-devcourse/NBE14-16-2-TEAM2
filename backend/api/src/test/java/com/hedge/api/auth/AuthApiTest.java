@@ -154,18 +154,32 @@ class AuthApiTest {
         String[] parts = token(email).split("\\.");
         String tampered = parts[0] + "." + parts[1] + "." + new StringBuilder(parts[2]).reverse();
 
-        Instant now = Instant.now();
-        String expired = jwtEncoder.encode(JwtEncoderParameters.from(
-            JwsHeader.with(MacAlgorithm.HS256).build(),
-            JwtClaimsSet.builder().subject("1")
-                .issuedAt(now.minus(8, ChronoUnit.DAYS)).expiresAt(now.minus(1, ChronoUnit.DAYS)).build()))
-            .getTokenValue();
-
-        for (String token : List.of(tampered, expired, "not-a-token")) {
+        for (String token : List.of(tampered, expiredToken(), "not-a-token")) {
             registerDevice(token, UUID.randomUUID()).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("COMMON_UNAUTHORIZED"));
         }
         mockMvc.perform(put("/api/devices")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("쓸 수 없는 토큰이 함께 와도 가입하고 로그인할 수 있음")
+    void ignoresTokenOnSignupAndLogin() throws Exception {
+        for (String header : List.of("Bearer " + expiredToken(), "Bearer null", "Bearer ")) {
+            String body = "{\"email\":\"%s\",\"password\":\"%s\"}".formatted(newEmail(), PASSWORD);
+            mockMvc.perform(post("/api/auth/signup").header("Authorization", header)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated());
+            mockMvc.perform(post("/api/auth/login").header("Authorization", header)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
+        }
+    }
+
+    private String expiredToken() {
+        Instant now = Instant.now();
+        return jwtEncoder.encode(JwtEncoderParameters.from(
+            JwsHeader.with(MacAlgorithm.HS256).build(),
+            JwtClaimsSet.builder().subject("1")
+                .issuedAt(now.minus(8, ChronoUnit.DAYS)).expiresAt(now.minus(1, ChronoUnit.DAYS)).build()))
+            .getTokenValue();
     }
 
     private String newEmail() {
