@@ -1,6 +1,7 @@
 package com.hedge.agent.tool;
 
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 사용자에게 묻기, 승인받기, 넘기기, 결과 알리기. 종류의 이름은 채팅 카드와 같음.
@@ -21,14 +22,14 @@ import java.util.List;
 public record AskCall(
         Type type,
         String content,
-        List<String> options,
-        String title,
-        List<Field> fields,
-        String target,
-        Integer submitNo,
-        String reason,
-        HandoffReason handoffReason,
-        Status status) implements ToolCall {
+        @Nullable List<String> options,
+        @Nullable String title,
+        @Nullable List<Field> fields,
+        @Nullable String target,
+        @Nullable Integer submitNo,
+        @Nullable String reason,
+        @Nullable HandoffReason handoffReason,
+        @Nullable Status status) implements ToolCall {
 
     public enum Type { QUESTION, PLAN, HANDOFF, RESULT }
 
