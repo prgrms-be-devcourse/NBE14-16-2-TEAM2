@@ -1,6 +1,7 @@
 package com.hedge.agent.tool;
 
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 폰의 화면 조작. 모델은 칸과 항목 이름만 고르고 값은 보내지 않음.
@@ -12,8 +13,12 @@ import java.util.List;
  * @param elementNo CLICK에서만 사용. 화면 글에 적힌 항목 번호
  * @param inputs    INPUT에서만 사용. 지금 화면에서 채울 칸 전부를 한 번에 고름
  */
-public record ActCall(Type type, String url, Direction direction, Integer elementNo, List<Input> inputs)
-        implements ToolCall {
+public record ActCall(
+        Type type,
+        @Nullable String url,
+        @Nullable Direction direction,
+        @Nullable Integer elementNo,
+        @Nullable List<Input> inputs) implements ToolCall {
 
     public enum Type { OPEN, SCROLL, INPUT, CLICK }
 
