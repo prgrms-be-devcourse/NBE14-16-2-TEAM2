@@ -77,7 +77,7 @@ C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResul
 | errorCode | 책임/동작 |
 |---|---|
 | ELEMENT_NOT_FOUND | C: 화면은 그대로인데 명령의 번호가 없거나 종류가 맞지 않음. 클릭 없이 재읽기 |
-| SCREEN_CHANGED | C: 읽은 뒤 주소·항목(번호·종류·이름)·제출 대상 중 하나라도 바뀜(항목이 사라진 것 포함). 값만 바뀐 것은 제외. 새 승인 필요 |
+| SCREEN_CHANGED | C: 읽은 뒤 주소·항목(번호·종류·이름)·제출 대상 중 하나라도 바뀜(항목이 사라진 것 포함). 값만 바뀐 것은 제외. 다시 읽기. 쓰기면 새 승인 필요 |
 | VALUE_MISMATCH | C: 제출하지 않음, 새 승인 필요 |
 | SITE_NOT_ALLOWED | B/D/C: 허용 origin 아님. 화면 데이터 전송 금지 |
 | NOT_APPROVED | B/D: 승인 없거나 최신 버전 아님 |
