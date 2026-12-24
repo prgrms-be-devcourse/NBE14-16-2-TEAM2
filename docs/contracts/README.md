@@ -1,8 +1,8 @@
 # HEDGE V2 공통 인터페이스 계약
 
-Version: **1.0.0 (병합 전 후보)** · HEDGEV2-58 · 2026-12-24
+Version: **1.0.0** · HEDGEV2-58 · 2026-12-24
 
-> 검토 브랜치에서는 추천 결정이 채택된 **병합 후보**다. A/B/C/D 리뷰와 기존 API 명세 정합성 확인, PR #7 병합/대조, 기존 CI 통과 후 develop에 합쳐지면 그 커밋부터 팀 공통 기준으로 적용한다. 병합 전 팀 승인이나 구현 완료를 의미하지 않는다.
+> develop에 병합된 커밋 `1d212b1`부터 팀 공통 기준으로 적용한다([확인할 안건 Q1](open-questions.md)). 구현 완료를 의미하지 않으며, 아직 확인하지 않은 항목은 [남은 확인](#남은-확인)에 있다.
 
 ## 먼저 읽을 파일
 
@@ -15,7 +15,7 @@ Version: **1.0.0 (병합 전 후보)** · HEDGEV2-58 · 2026-12-24
 | 모두 | [fixtures.json](fixtures.json), [검증·변경 절차](#검증과-변경) | HEDGEV2-33, 55 |
 | 모두 | [확인할 안건](open-questions.md): 파트 사이에 물어볼 것과 결정 | 작업을 시작할 때마다 |
 
-기준 develop: `fc9773c255cdb14440e6a1ce82f9b835e6cc2936`. A의 실제 Java 인터페이스 후보는 [PR #7](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/7) head `2564eee620a1b75f963d80fa655c98a58e3e875b`. 해당 PR은 이 계약을 작성할 때 아직 열려 있었다. 새 가상 AgentLoop를 중복 작성하지 않는다.
+기준 develop: `fc9773c255cdb14440e6a1ce82f9b835e6cc2936`. A의 실제 Java 인터페이스 후보는 [PR #7](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/7) head `2564eee620a1b75f963d80fa655c98a58e3e875b`. 해당 PR은 이 계약을 작성할 때 열려 있었고, 이후 `1e32e02`로 병합됐다. 새 가상 AgentLoop를 중복 작성하지 않는다.
 
 ## 결정표
 
@@ -43,7 +43,9 @@ Version: **1.0.0 (병합 전 후보)** · HEDGEV2-58 · 2026-12-24
 - 변경은 실제 Jira 티켓과 계약 PR, 영향을 받는 생산자/소비자 리뷰로 관리한다. 기존 버전의 의미를 몰래 바꾸지 말고 호환 확장은 minor, 호환 깨짐은 major로 올린다. 계약·fixture·검증을 같은 PR에서 변경하고 병합 커밋 SHA를 사용한다. 개별 구현 티켓 PR에는 참조한 계약 버전·SHA와 테스트 결과를 적는다.
 - 기존 제품 구현, 공통 DB migration, CI, 브랜치 보호 및 다른 파트 코드에는 이 문서 등록만으로 변경 권한이 생기지 않는다.
 
-## 병합 전 체크
+## 남은 확인
+
+병합 전에 확인하려던 항목이다. 확인한 것만 체크한다.
 
 - [ ] PR #7의 실제 최종 코드와 01 대조(A/B)
 - [ ] 02의 신규 metadata 및 HTTP 상태, 03의 PLAN 대상 표시와 Notion 변경 반영(B/C/D)
