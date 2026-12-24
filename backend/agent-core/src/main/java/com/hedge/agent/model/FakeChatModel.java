@@ -59,7 +59,8 @@ public class FakeChatModel implements ChatModel {
     private Object decide(String request, Progress progress) {
         if (progress.error != null) {
             return switch (progress.error) {
-                case ELEMENT_NOT_FOUND, SCREEN_CHANGED, VALUE_MISMATCH, NOT_APPROVED, RESULT_UNKNOWN -> new ReadCall(null);
+                case ELEMENT_NOT_FOUND, SCREEN_CHANGED, VALUE_MISMATCH, NOT_APPROVED, RESULT_UNKNOWN,
+                    COMMAND_EXPIRED -> new ReadCall(null);
                 default -> "진행하지 못했어요. (" + progress.error + ")";
             };
         }
@@ -97,11 +98,11 @@ public class FakeChatModel implements ChatModel {
         if (screen.page().hasPasswordField()) {
             return AskCall.handoff("직접 로그인한 뒤 계속을 눌러 주세요.", HandoffReason.LOGIN);
         }
-        if (screen.submit().isEmpty()) {
+        if (screen.submit().isEmpty() && screen.inputs().isEmpty()) {
             return "'" + screen.page().title() + "' 페이지를 읽었어요.";
         }
-        if (screen.hasDuplicateLabel()) {
-            return AskCall.handoff("이름이 같은 칸이 있어 대신 채울 수 없어요. 직접 작성해 주세요.", HandoffReason.BLOCKED);
+        if (screen.submit().isEmpty() || screen.hasUnclearLabel()) {
+            return AskCall.handoff("칸이나 제출 대상을 확실히 알 수 없어요. 직접 작성해 주세요.", HandoffReason.BLOCKED);
         }
         Submit submit = screen.submit().get();
         List<Field> fields = screen.inputs().stream()
@@ -202,8 +203,11 @@ public class FakeChatModel implements ChatModel {
                 submitted = true;
                 uncertain = true;
             }
+            // 읽기의 기한만 지났으면 승인은 그대로 유효
+            boolean writeExpired = error == ToolErrorCode.COMMAND_EXPIRED && call instanceof ActCall act
+                && (act.type() == ActCall.Type.INPUT || act.type() == ActCall.Type.CLICK);
             if (error == ToolErrorCode.SCREEN_CHANGED || error == ToolErrorCode.VALUE_MISMATCH
-                || error == ToolErrorCode.NOT_APPROVED) {
+                || error == ToolErrorCode.NOT_APPROVED || writeExpired) {
                 plan = null;
             }
         }

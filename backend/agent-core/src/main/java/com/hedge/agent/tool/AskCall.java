@@ -12,7 +12,7 @@ import org.jspecify.annotations.Nullable;
  * @param options       QUESTION의 선택지. 직접 적게 하려면 비움
  * @param title         PLAN은 할 일, RESULT는 결과 한 줄
  * @param fields        PLAN에서 보낼 값 전부. 화면에 이미 들어 있던 값도 포함
- * @param target        PLAN의 제출 대상. 받는 사람이나 글 제목처럼 화면에 보이는 글 그대로. 없으면 null
+ * @param target        PLAN의 제출 대상. 화면의 '(제출 대상: …)'에 적힌 글 그대로. 적혀 있지 않으면 PLAN 대신 HANDOFF로 넘김
  * @param submitNo      PLAN이 승인되면 마지막에 누를 항목 번호. 제안할 때의 화면 기준이고, 누르기 전에 서버가 이름과 대상까지 비교함.
  *                      지금 화면에 없으면 null이고, 그때는 승인받아도 버튼을 누를 수 없어 새 PLAN이 필요함
  * @param reason        PLAN을 제안하는 이유. 없으면 null
