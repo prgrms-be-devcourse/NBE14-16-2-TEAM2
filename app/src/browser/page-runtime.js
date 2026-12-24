@@ -34,7 +34,7 @@
   const CONTROLS = 'a[href], button, input, select, textarea';
 
   // 마지막으로 읽은 화면. 번호는 이 화면에서만 유효
-  let screen = { commandId: null, items: [] };
+  let screen = { commandId: null, url: null, items: [], shownCount: 0 };
   // '비밀번호 보기'로 종류가 바뀐 칸도 계속 비밀번호 칸으로 취급
   const passwordFields = new WeakSet();
 
@@ -59,7 +59,7 @@
         case 'READ':
           break;
         case 'CLICK':
-          click(findItem(command, [LINK, BUTTON]), command.expectedValues);
+          click(findItem(command, [LINK, BUTTON]), command);
           return { status: 'DONE', errorCode: null, screen: null };
         case 'INPUT':
           input(findInput(command), command.value);
@@ -74,10 +74,12 @@
       }
       return { status: 'DONE', errorCode: null, screen: read(command.commandId) };
     } catch (error) {
-      // 예상하지 못한 오류는 어디까지 실행됐는지 알 수 없으므로 성공이나 실패로 단정하지 않음
-      return error instanceof CommandError
-        ? { status: 'FAILED', errorCode: error.errorCode, screen: captureSafely() }
-        : { status: 'FAILED', errorCode: 'RESULT_UNKNOWN', screen: null };
+      if (error instanceof CommandError) {
+        return { status: 'FAILED', errorCode: error.errorCode, screen: captureSafely() };
+      }
+      // 예상하지 못한 오류. 쓰기는 어디까지 실행됐는지 알 수 없으므로 다시 실행하지 않게 함
+      const errorCode = command.isWrite === false ? 'PAGE_LOAD_FAILED' : 'RESULT_UNKNOWN';
+      return { status: 'FAILED', errorCode, screen: null };
     }
   }
 
@@ -91,38 +93,85 @@
   }
 
   function findItem(command, kinds) {
-    if (screen.commandId === null || command.screenCommandId !== screen.commandId) {
+    if (
+      screen.commandId === null ||
+      command.screenCommandId !== screen.commandId ||
+      hasScreenChanged()
+    ) {
       throw new CommandError('SCREEN_CHANGED');
     }
     const item = screen.items[command.elementNo - 1];
-    if (!item || !kinds.includes(item.kind) || !item.element.isConnected || isDisabled(item)) {
+    // 글이 잘려 번호가 보이지 않은 항목은 없는 번호와 같음
+    if (!item || command.elementNo > screen.shownCount || !kinds.includes(item.kind)) {
       throw new CommandError('ELEMENT_NOT_FOUND');
     }
     return item;
   }
 
-  // 읽은 뒤 이름이 바뀐 칸은 승인받은 칸이 아닐 수 있어 입력하지 않음
+  // 마지막으로 읽은 뒤 주소, 항목(번호, 종류, 이름), 제출 대상이 바뀌었는지. 값만 바뀐 것은 제외
+  function hasScreenChanged() {
+    const { items } = capture();
+    return (
+      location.href !== screen.url ||
+      items.length !== screen.items.length ||
+      items.some((item, index) => {
+        const before = screen.items[index];
+        return (
+          // 이름이 같은 항목끼리 자리를 바꾼 것도 알아채도록 같은 요소인지 확인
+          item.element !== before.element ||
+          item.kind !== before.kind ||
+          item.label !== before.label ||
+          !isSameTarget(item.target, before.target)
+        );
+      })
+    );
+  }
+
+  function isSameTarget(a, b) {
+    if (!a || !b) {
+      return !a && !b;
+    }
+    return (
+      a.actionUrl === b.actionUrl && a.method === b.method && a.contextLabel === b.contextLabel
+    );
+  }
+
+  // 번호는 맞아도 이름이 다르면 승인받은 칸이 아닐 수 있어 입력하지 않음
   function findInput(command) {
     const item = findItem(command, [TEXT, CHOICE]);
-    if (toItem(item.element).label !== command.label) {
+    if (item.label !== command.label) {
       throw new CommandError('SCREEN_CHANGED');
     }
     return item;
   }
 
-  function click(item, expectedValues) {
+  function click(item, { expectedTarget, expectedValues }) {
     item.element.scrollIntoView?.({ block: 'center' });
     // 비교와 누르기 사이에 페이지가 값을 바꿀 틈이 없도록 바로 이어서 실행
+    verifyTarget(item, expectedTarget);
     verifyBeforeSubmit(item.element, expectedValues);
     item.element.click();
+  }
+
+  // 제출 버튼은 승인한 제출 대상과 같을 때만 통과. 승인한 대상이 오지 않았거나 확인할 수 없어도 막음
+  function verifyTarget({ element, target }, expectedTarget) {
+    if (!expectedTarget && !isSubmitButton(element)) {
+      return;
+    }
+    if (!expectedTarget || !target || !isSameTarget(target, expectedTarget)) {
+      throw new CommandError('SCREEN_CHANGED');
+    }
+  }
+
+  function isSubmitButton(element) {
+    return Boolean(element.form) && (element.type === 'submit' || element.type === 'image');
   }
 
   // 화면의 값이 승인한 값과 모두 같고, 승인하지 않은 칸은 비어 있어야 통과
   function verifyBeforeSubmit(button, expectedValues) {
     const form = button.form ?? null;
-    const isSubmit = form !== null && (button.type === 'submit' || button.type === 'image');
     // 제출 버튼인데 승인한 값이 오지 않았으면 승인한 칸이 없는 것으로 보고 확인
-    if (!expectedValues && !isSubmit) {
+    if (!expectedValues && !isSubmitButton(button)) {
       return;
     }
 
@@ -224,7 +273,7 @@
       typeText(element, value);
     }
 
-    // 날짜나 숫자 칸처럼 형식이 맞지 않는 값을 브라우저나 페이지가 바꾸거나 거절한 경우
+    // 넣은 값을 페이지가 바꾸거나 거절한 경우
     if (valueOf(item) !== normalizeLines(value)) {
       throw new CommandError('VALUE_MISMATCH');
     }
@@ -234,8 +283,15 @@
   function typeText(element, value) {
     const prototype =
       element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const { set } = Object.getOwnPropertyDescriptor(prototype, 'value');
+    const before = element.value;
     element.focus();
-    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);
+    set.call(element, value);
+    // 날짜나 숫자 칸처럼 브라우저가 받지 않는 값이면 페이지가 알아채기 전에 되돌림
+    if (normalizeLines(element.value) !== normalizeLines(value)) {
+      set.call(element, before);
+      throw new CommandError('VALUE_MISMATCH');
+    }
     notifyChanged(element);
     element.blur();
   }
@@ -253,7 +309,7 @@
 
   function read(commandId) {
     const { items, page } = capture();
-    screen = { commandId, items };
+    screen = { commandId, url: location.href, items, shownCount: page.items.length };
     return page;
   }
 
@@ -295,8 +351,8 @@
       } else if (isDisabled(item)) {
         addLine(`${describe(item)} (지금은 사용할 수 없음)`);
       } else {
-        items.push(item);
         const target = submissionTargetOf(item.element);
+        items.push({ ...item, target });
         if (target) {
           submissionTargets.push({ elementNo: items.length, ...target });
         }
@@ -411,10 +467,10 @@
 
   // 누르면 폼을 제출하는 버튼의 전송 주소, 방식, 화면에 표시된 대상. 제출 버튼이 아니거나 알 수 없으면 null
   function submissionTargetOf(button) {
-    const { form } = button;
-    if (!form || (button.type !== 'submit' && button.type !== 'image')) {
+    if (!isSubmitButton(button)) {
       return null;
     }
+    const { form } = button;
     const contextLabel = contextLabelOf(form);
     if (!contextLabel) {
       return null;
