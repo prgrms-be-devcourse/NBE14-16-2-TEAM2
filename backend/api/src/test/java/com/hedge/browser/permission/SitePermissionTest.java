@@ -333,11 +333,42 @@ class SitePermissionTest {
     }
 
     @Test
+    @DisplayName("명령을 만들 때의 확인도 결과는 check와 같음")
+    void checksForShare() {
+        allow(userId, SITE);
+        allowIgnoringPolicy("https://bank.com");
+
+        for (String url : List.of(SITE + "/a", "https://www.example.com/a", "https://bank.com/login")) {
+            assertThat(checkForShare(url)).isEqualTo(permissionService.check(userId, url));
+        }
+        assertThat(checkForShare(SITE + "/a").decision()).isEqualTo(Decision.ALLOWED);
+    }
+
+    @Test
+    @DisplayName("명령을 만들 때 확인하면 해제가 커밋을 기다리고, 먼저 해제됐으면 다시 허용을 물음")
+    void revokeWaitsForCheckForShare() throws Exception {
+        allow(userId, SITE);
+        long siteId = siteId();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<?> revoke = transaction.execute(status -> {
+                assertThat(permissionService.checkForShare(userId, SITE).decision()).isEqualTo(Decision.ALLOWED);
+                Future<?> started = executor.submit(() -> revocationService.revoke(userId, siteId));
+                assertThatThrownBy(() -> started.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+                return started;
+            });
+            revoke.get(20, TimeUnit.SECONDS);
+        }
+        assertThat(checkForShare(SITE).decision()).isEqualTo(Decision.NEEDS_PERMISSION);
+    }
+
+    @Test
     @DisplayName("트랜잭션 밖에서는 잠금이 바로 풀리므로 호출할 수 없음")
     void requiresTransaction() {
         assertThatThrownBy(() -> permissionService.findAllowedId(userId, SITE))
             .isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> permissionService.allow(userId, SITE))
+            .isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> permissionService.checkForShare(userId, SITE))
             .isInstanceOf(IllegalTransactionStateException.class);
     }
 
@@ -360,6 +391,10 @@ class SitePermissionTest {
 
     private Optional<Long> findAllowedId(long userId, String siteOrigin) {
         return transaction.execute(status -> permissionService.findAllowedId(userId, siteOrigin));
+    }
+
+    private SiteAccess checkForShare(String url) {
+        return transaction.execute(status -> permissionService.checkForShare(userId, url));
     }
 
     private SitePermission onlyPermission() {

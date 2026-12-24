@@ -21,10 +21,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -39,8 +41,8 @@ import org.testcontainers.mysql.MySQLContainer;
 /**
  * 해제가 작업 → 권한 → 제안 → 명령 순서로 잠그는지 실제 MySQL의 tasks, planned_actions, browser_commands로 확인.
  *
- * <p>17~19번의 서비스는 아직 없어 취소는 JdbcSiteWorkCanceller, 전달과 승인은 같은 잠금 순서를 따르는 SQL로 대신함.
- * 실제 서비스와의 통합 테스트가 아님.
+ * <p>취소는 실제 구현을 사용. 전달과 승인은 순서를 정확히 맞추려고 같은 잠금 순서를 따르는 SQL로 대신함.
+ * 전달과 승인까지 실제 서비스로 겹치는 확인은 com.hedge.integration의 테스트.
  */
 @Testcontainers
 @SpringBootTest
@@ -53,8 +55,41 @@ class SiteRevocationLockTest {
     static class Config {
 
         @Bean
-        JdbcSiteWorkCanceller siteWorkCanceller(JdbcTemplate jdbcTemplate) {
-            return new JdbcSiteWorkCanceller(jdbcTemplate);
+        @Primary
+        ObservedCanceller observedCanceller(@Qualifier("siteWorkCancelAdapter") SiteWorkCanceller canceller) {
+            return new ObservedCanceller(canceller);
+        }
+    }
+
+    // 실제 구현을 그대로 부르고, 잠근 때를 기록하거나 취소한 뒤에 실패시킴
+    static class ObservedCanceller implements SiteWorkCanceller {
+
+        private final SiteWorkCanceller canceller;
+
+        volatile long tasksLockedAt; // 작업을 모두 잠근 때(System.nanoTime)
+        volatile RuntimeException failure;
+
+        ObservedCanceller(SiteWorkCanceller canceller) {
+            this.canceller = canceller;
+        }
+
+        @Override
+        public void lockTasks(long userId, long siteId, String siteOrigin) {
+            canceller.lockTasks(userId, siteId, siteOrigin);
+            tasksLockedAt = System.nanoTime();
+        }
+
+        @Override
+        public boolean isExecuting(long userId, long siteId, String siteOrigin) {
+            return canceller.isExecuting(userId, siteId, siteOrigin);
+        }
+
+        @Override
+        public void cancelPending(long userId, long siteId, String siteOrigin) {
+            canceller.cancelPending(userId, siteId, siteOrigin);
+            if (failure != null) {
+                throw failure;
+            }
         }
     }
 
@@ -67,7 +102,7 @@ class SiteRevocationLockTest {
     @Autowired
     SiteRevocationService revocationService;
     @Autowired
-    JdbcSiteWorkCanceller canceller;
+    ObservedCanceller canceller;
     @Autowired
     PlatformTransactionManager transactionManager;
     @Autowired
@@ -83,7 +118,7 @@ class SiteRevocationLockTest {
     void setUp() {
         transaction = new TransactionTemplate(transactionManager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
-        canceller.failureAfterPlans = null;
+        canceller.failure = null;
         userId = insertUser();
         siteId = allow(userId, SITE);
     }
@@ -149,9 +184,9 @@ class SiteRevocationLockTest {
         long task = insertTask(userId, "AWAITING_APPROVAL");
         long plan = insertPlan(task, siteId, "PENDING");
         long open = insertCommand(task, null, "OPEN", SITE, "PENDING");
-        canceller.failureAfterPlans = new IllegalStateException("cancel failed");
+        canceller.failure = new IllegalStateException("cancel failed");
 
-        assertThatThrownBy(() -> revocationService.revoke(userId, siteId)).isSameAs(canceller.failureAfterPlans);
+        assertThatThrownBy(() -> revocationService.revoke(userId, siteId)).isSameAs(canceller.failure);
 
         assertThat(siteStatus()).isEqualTo("ALLOWED");
         assertThat(planStatus(plan)).isEqualTo("PENDING");
