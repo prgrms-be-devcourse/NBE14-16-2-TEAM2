@@ -1,0 +1,36 @@
+package com.hedge.api.device;
+
+import com.hedge.device.DeviceService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequiredArgsConstructor
+public class DeviceController {
+
+    private final DeviceService deviceService;
+
+    // 앱이 로그인한 직후와 푸시 토큰이 바뀌었을 때 호출
+    @PutMapping("/api/devices")
+    public DeviceResponse register(
+        @AuthenticationPrincipal Long userId, @Valid @RequestBody DeviceRequest request
+    ) {
+        return new DeviceResponse(deviceService.register(userId, request.installId(), request.pushToken()));
+    }
+
+    public record DeviceRequest(
+        @NotNull(message = "필수예요.") UUID installId,
+        @Size(min = 1, max = 255, message = "1자 이상 255자 이하여야 해요.") String pushToken
+    ) {
+    }
+
+    public record DeviceResponse(Long deviceId) {
+    }
+}
