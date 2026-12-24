@@ -23,6 +23,10 @@ export function checkCommand(
   permission: CommandPermission,
   now: number,
 ): CommandErrorCode | null {
+  // 쓰기인데 읽기로 표시된 명령은 거절. 그대로 두면 승인 확인을 건너뛰고, 결과를 모를 때도 읽기 실패로 답하게 됨
+  if (!command.isWrite && mustBeWrite(command)) {
+    return 'NOT_APPROVED';
+  }
   // 쓰기는 마지막으로 승인한 제안의 명령만 실행
   if (
     command.isWrite &&
@@ -39,6 +43,13 @@ export function checkCommand(
     return 'SITE_NOT_ALLOWED';
   }
   return null;
+}
+
+// 입력과 제출은 항상 쓰기 (공통 계약 02). expectedTarget과 expectedValues는 제출하는 CLICK에만 있음
+function mustBeWrite(command: PageCommand): boolean {
+  return (
+    command.type === 'INPUT' || command.expectedTarget !== null || command.expectedValues !== null
+  );
 }
 
 // 기한과 지금이 같으면 지난 것으로 봄
