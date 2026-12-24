@@ -28,9 +28,13 @@ PR #7에 추가된 타입/패키지를 재사용한다. PR #7 병합 전에는 �
 | ActCall | type OPEN/SCROLL/INPUT/CLICK, url, direction UP/DOWN, elementNo, inputs[{elementNo,field}] | Page |
 | AskCall | type QUESTION/PLAN/HANDOFF/RESULT, content, options, title, fields[{label,value}], target, submitNo, reason, handoffReason, status DONE/FAILED | UserReply(type ANSWERED/APPROVED/REJECTED/CONTINUED, content). RESULT에는 답 없음 |
 
-ToolResult(errorCode, data)에서 성공이면 errorCode=null. 실패에도 안전한 화면 data가 있을 수 있다. 기존 ToolErrorCode 7종은 브라우저와 동일, INVALID_INPUT/SEARCH_UNAVAILABLE은 A 도구용. SITE_PERMISSION은 AskCall 타입이 아니라 B 서버가 만드는 카드다. C의 PageReader.read(String url): ToolResult는 내부 주소/금지 사이트를 차단하고 안전한 오류로 반환한다.
+ToolResult(errorCode, data)에서 성공이면 errorCode=null. 실패에도 안전한 화면 data가 있을 수 있다. ToolErrorCode의 브라우저 오류는 [02의 errorCode](02-browser.md#c-d-호출과-결과)와 같다(1.1.0에서 `COMMAND_EXPIRED`가 늘어 8종, 기존 Java enum에 추가 필요). INVALID_INPUT/SEARCH_UNAVAILABLE은 A 도구용. SITE_PERMISSION은 AskCall 타입이 아니라 B 서버가 만드는 카드다. C의 PageReader.read(String url): ToolResult는 내부 주소/금지 사이트를 차단하고 안전한 오류로 반환한다.
 
 B가 browser result의 추가 제출 대상 metadata를 검증·저장한 후 기존 Page로 투영한다. A의 Page DTO를 확장하거나 모델에 action URL 등의 비밀 데이터를 전달하지 않는다. A의 AskCall.target은 화면 표시 대상이며 B가 실제 snapshot과 일치하는지 검증한다. 모델은 실행할 값을 직접 ActCall에 제공할 수 없다. INPUT의 field는 승인된 고유 label과 일치해야 한다.
+
+- **제출 대상(Q5):** 화면 글의 제출 버튼 줄에 `(제출 대상: …)`이 적혀 있다. 모델은 이 글을 `AskCall.target`에 그대로 옮긴다. 제출 대상이 적혀 있지 않은 버튼의 대상을 추측해 넣지 않는다.
+- **항목 목록(Q6):** `screen.items`도 `submissionTargets`처럼 B까지만 보내며 `Page`에 넣지 않는다.
+- **이름이 같은 칸(Q10):** 입력할 칸의 이름이 화면의 다른 칸과 같거나 `이름 없음`이면 PLAN 대신 HANDOFF로 넘긴다. 항목별 키는 12/29 뒤에 A가 계약 변경으로 제안한다.
 
 ## 워커 재개와 동시성
 
