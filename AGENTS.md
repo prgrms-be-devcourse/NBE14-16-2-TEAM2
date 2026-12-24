@@ -17,7 +17,7 @@
 - `git fetch origin develop` 성공 후 `git rev-parse origin/develop`로 확인한 develop SHA를 기록한다. 원격 추적 ref가 갱신되지 않는 저장소 설정이면 원인을 확인하고 최신 조회가 검증되기 전까지 UNKNOWN으로 처리한다. 이후 조회·비교는 기록한 불변 SHA를 사용한다.
 - 최초 확인 또는 이전 확인 SHA를 찾을 수 없을 때는 `git merge-base HEAD <최신-SHA>`를 비교 기준으로 사용한다. 이후에는 마지막으로 실제 확인한 develop SHA를 사용하되, 최신 SHA의 조상이 아니면 이력 차이를 보고하고 merge-base로 다시 확인한다. 현재 작업 브랜치의 HEAD 자체를 원격 변경 비교 기준으로 삼지 않는다.
 - `git diff <이전-SHA> <최신-SHA> -- AGENTS.md CLAUDE.md CONTRIBUTING.md backend/README.md app/AGENTS.md docs/contracts/` 및 `git show <최신-SHA>:docs/contracts/README.md`로 변경사항을 확인하고, 필요한 지침·계약·fixture를 같은 SHA에서 읽는다. Worktree의 실제 파일과 현재 구현은 별도로 대조하며 브랜치 자체 변경을 원격 삭제로 오인해 되돌리지 않는다.
-- develop에 병합된 공통 계약을 현행 개발 기준으로 삼는다. 1.0.0은 README에 병합 전 후보 표기가 남아 있어도 현행 작업 기준으로 참고하되, Q1의 팀 최종 확인 및 미완료 체크 항목까지 확정됐다고 간주하지 않는다. `open-questions.md`의 미확정 안건·별도 합의 필요 항목이나 열린 PR 및 리뷰 댓글은 확정 규격으로 적용하지 않는다. Notion·ERD·구현과 불일치하면 관련 파트 및 변경안을 보고하고 임의로 해결하지 않는다.
+- develop에 병합된 `docs/contracts/README.md`의 버전을 현행 개발 기준으로 삼는다. 단, README의 '남은 확인'에서 체크되지 않은 항목은 확인된 것으로 간주하지 않는다. `open-questions.md`의 미확정 안건·별도 합의 필요 항목이나 열린 PR 및 리뷰 댓글은 확정 규격으로 적용하지 않는다. Notion·ERD·구현과 불일치하면 관련 파트 및 변경안을 보고하고 임의로 해결하지 않는다.
 - 변경이 담당 티켓과 무관하면 그대로 진행한다. 확정된 변경이 담당 범위에 영향을 주면 영향 파일·DTO·상태·테스트를 확인해 범위 내에서 반영하고 검증한다. 다른 파트·공통 migration·공통 계약 변경이 필요하거나 안전한 구현을 막는 충돌이 있으면 해당 부분만 보류하고 보고한다.
 - 관련 계약이 변경되면 최종 검증 전에 실제 Worktree의 계약·fixture·검증 스크립트를 최신 SHA와 대조한다. 이전 파일로 검사한 결과를 최신 계약 검증으로 보고하지 않는다. 반영이 필요하면 현재 작업을 보존하고 develop 반영 방법에 대한 사용자 승인을 요청한 뒤 다시 검증한다. 계약 변경 PR의 자체 후보 검증은 develop 확정 계약 검증과 구분한다.
 - 조회 과정에서 현재 Worktree의 소스·미커밋 변경·다른 Worktree를 보존한다. 자동 pull/merge/rebase/reset/commit/push는 하지 않으며, 필요한 Git 변경은 사용자 승인과 CONTRIBUTING.md 절차에 따른다. 조회 실패 시 최신 확인 여부를 UNKNOWN으로 보고하고 영향받는 인터페이스를 임의로 변경하지 않는다.
