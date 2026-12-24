@@ -45,13 +45,22 @@ function open(body, url = 'https://example.com/apply') {
 
   let commandId = 0;
   let items = [];
-  // 앱과 주고받는 것처럼 결과를 JSON으로 바꿨다가 읽음. 항목 이름은 마지막으로 읽은 화면에서 가져옴
+  let targets = [];
+  const targetOf = (no) => {
+    const found = targets.find(({ elementNo }) => elementNo === no);
+    return found
+      ? { actionUrl: found.actionUrl, method: found.method, contextLabel: found.contextLabel }
+      : null;
+  };
+  // 앱과 주고받는 것처럼 결과를 JSON으로 바꿨다가 읽음. 항목 이름과 제출 대상은 마지막으로 읽은 화면에서 가져옴
   const send = async (command) => {
     const result = JSON.parse(
       JSON.stringify(
         await window.__hedge.executeCommand({
           commandId: ++commandId,
           siteOrigin: window.location.origin,
+          isWrite: command.type === 'INPUT' || command.type === 'CLICK',
+          expectedTarget: command.type === 'CLICK' ? targetOf(command.elementNo) : null,
           label: command.type === 'INPUT' ? (items[command.elementNo - 1]?.label ?? null) : null,
           ...command,
         }),
@@ -59,6 +68,7 @@ function open(body, url = 'https://example.com/apply') {
     );
     if (result.status === 'DONE' && result.screen) {
       items = result.screen.items;
+      targets = result.screen.submissionTargets;
     }
     return result;
   };
@@ -207,7 +217,7 @@ test('번호를 고른 뒤 비밀번호 칸으로 바뀌면 입력하지 않는�
   const page = open('<input aria-label="인증">');
   await page.read();
   page.document.querySelector('input').type = 'password';
-  assertFailed(await page.input(1, '1234'), 'ELEMENT_NOT_FOUND');
+  assertFailed(await page.input(1, '1234'), 'SCREEN_CHANGED');
   assert.equal(page.document.querySelector('input').value, '');
 });
 
@@ -221,17 +231,13 @@ test('다른 화면에서 고른 번호는 실행하지 않는다', async () => 
   assert.deepEqual(page.submitted, []);
 });
 
-test('없는 번호, 사라진 항목, 명령과 맞지 않는 항목은 ELEMENT_NOT_FOUND', async () => {
+test('화면은 그대로인데 없는 번호이거나 명령과 맞지 않는 항목이면 ELEMENT_NOT_FOUND', async () => {
   const page = open(FORM);
   await page.read();
   const send = (type, elementNo) => page.send({ type, elementNo, value: '값', screenCommandId: 1 });
   assertFailed(await send('CLICK', 99), 'ELEMENT_NOT_FOUND');
   assertFailed(await send('CLICK', 1), 'ELEMENT_NOT_FOUND');
   assertFailed(await send('INPUT', 6), 'ELEMENT_NOT_FOUND');
-  page.document.querySelector('button').disabled = true;
-  assertFailed(await send('CLICK', 6), 'ELEMENT_NOT_FOUND');
-  page.document.querySelector('form').remove();
-  assertFailed(await send('INPUT', 1), 'ELEMENT_NOT_FOUND');
 });
 
 test('넣을 수 없는 값은 VALUE_MISMATCH', async () => {
@@ -361,7 +367,7 @@ test('인증번호와 카드 정보 칸은 번호를 붙이지 않고 내용도 
 
   // 번호를 고른 뒤 인증번호 칸으로 바뀐 경우
   page.document.querySelector('[autocomplete=email]').autocomplete = 'one-time-code';
-  assertFailed(await page.input(1, '1234'), 'ELEMENT_NOT_FOUND');
+  assertFailed(await page.input(1, '1234'), 'SCREEN_CHANGED');
 });
 
 test('필수 칸은 줄 끝에 (필수)를 붙인다', async () => {
@@ -512,7 +518,9 @@ test('화면을 읽은 뒤 페이지가 값이나 이름을 바꾸면 제출하�
   assertFailed(await page.click(6, APPROVED), 'VALUE_MISMATCH');
 
   name.value = '김민수';
+  await page.read();
   page.document.querySelector('label').textContent = '보호자 이름';
+  assertFailed(await page.click(6, APPROVED), 'SCREEN_CHANGED');
   await page.read();
   assertFailed(await page.click(6, APPROVED), 'VALUE_MISMATCH');
   assert.deepEqual(page.submitted, []);
@@ -578,4 +586,169 @@ test('제출하지 않는 버튼과 링크는 입력한 값이 있어도 누를 
   await page.read();
   assert.deepEqual(await page.click(6), DONE);
   assert.deepEqual(page.submitted, []);
+});
+
+// ───── 읽은 뒤 바뀐 화면 ─────
+
+test('읽은 뒤 주소, 항목, 제출 대상이 바뀌면 입력하거나 누르지 않는다', async () => {
+  const cases = {
+    '주소': ({ window }) => window.history.pushState(null, '', '/apply?step=2'),
+    '주소의 # 뒤': ({ window }) => window.history.replaceState(null, '', '#two'),
+    '항목이 늘어남': ({ document }) => document.body.insertAdjacentHTML('beforeend', '<button>닫기</button>'),
+    '항목이 사라짐': ({ document }) => document.querySelector('a').remove(),
+    '항목이 숨겨짐': ({ document }) => (document.querySelector('a').style.display = 'none'),
+    '항목을 사용할 수 없게 됨': ({ document }) => (document.querySelector('button').disabled = true),
+    '이름': ({ document }) => (document.querySelector('a').textContent = '내 신청'),
+    '종류': ({ document }) => document.querySelector('a').setAttribute('onclick', ''),
+    '순서': ({ document }) => document.body.prepend(document.querySelector('a')),
+    '전송 주소': ({ document }) => document.querySelector('form').setAttribute('action', '/other'),
+    '전송 방식': ({ document }) => document.querySelector('form').setAttribute('method', 'get'),
+    '대상 이름': ({ document }) => (document.querySelector('h1').textContent = '다른 모임 신청'),
+    '대상을 알 수 없게 됨': ({ document }) => document.querySelector('h1').remove(),
+  };
+  const check = async ([name, change]) => {
+    const page = await openFilled();
+    const { screen } = await page.read();
+    change(page);
+    assertFailed(await page.send({ type: 'INPUT', screenCommandId: 7, elementNo: 1, value: '김민지' }), 'SCREEN_CHANGED', name);
+    assertFailed(await page.send({ type: 'CLICK', screenCommandId: 7, elementNo: 6, expectedValues: APPROVED }), 'SCREEN_CHANGED', name);
+    assert.equal(page.document.getElementById('name').value, '김민수', name);
+    assert.deepEqual(page.submitted, [], name);
+    assert.equal(screen.items.length, 7);
+  };
+  await Promise.all(Object.entries(cases).map(check));
+});
+
+test('이름이 같은 항목끼리 자리를 바꾸면 누르지 않는다', async () => {
+  const page = open('<ul><li>첫 글 <button>삭제</button></li><li>둘째 글 <button>삭제</button></li></ul>');
+  let clicked = 0;
+  page.document.addEventListener('click', () => clicked++);
+  await page.read();
+  page.document.querySelector('ul').append(page.document.querySelector('li'));
+  assertFailed(await page.click(1), 'SCREEN_CHANGED');
+  assert.equal(clicked, 0);
+});
+
+test('값이나 글만 바뀐 것은 화면이 바뀐 것으로 보지 않는다', async () => {
+  const page = open(`${FORM}<p>남은 자리 3</p>`);
+  await page.read();
+  page.document.getElementById('track').value = 'fe';
+  page.document.querySelector('p').textContent = '남은 자리 2';
+  assert.equal((await page.input(1, '김민수')).status, 'DONE');
+});
+
+test('제출 버튼은 승인한 제출 대상과 같을 때만 누른다', async () => {
+  const target = { actionUrl: 'https://example.com/apply', method: 'POST', contextLabel: '모임 신청' };
+  const page = await openFilled();
+  await page.read();
+  const click = (expectedTarget) =>
+    page.send({ type: 'CLICK', screenCommandId: 7, elementNo: 6, expectedValues: APPROVED, expectedTarget });
+  const wrong = [
+    null,
+    undefined,
+    {},
+    { ...target, actionUrl: 'https://example.com/other' },
+    { ...target, method: 'GET' },
+    { ...target, contextLabel: '다른 모임' },
+  ];
+  for (const expectedTarget of wrong) {
+    assertFailed(await click(expectedTarget), 'SCREEN_CHANGED', JSON.stringify(expectedTarget));
+  }
+  assert.deepEqual(page.submitted, []);
+  assert.deepEqual(await click(target), DONE);
+  assert.equal(page.submitted.length, 1);
+});
+
+test('제출 대상을 확인할 수 없는 버튼은 승인한 대상이 와도 누르지 않는다', async () => {
+  const page = open(`<form action="/apply"><button>보내기</button></form><button>바깥</button>`);
+  let clicked = 0;
+  page.document.addEventListener('click', () => clicked++);
+  await page.read();
+  const expectedTarget = { actionUrl: 'https://example.com/apply', method: 'GET', contextLabel: '' };
+  const send = (elementNo, target) =>
+    page.send({ type: 'CLICK', screenCommandId: 1, elementNo, expectedTarget: target });
+  assertFailed(await send(1, null), 'SCREEN_CHANGED');
+  assertFailed(await send(1, expectedTarget), 'SCREEN_CHANGED');
+  assertFailed(await send(2, expectedTarget), 'SCREEN_CHANGED');
+  assert.equal(clicked, 0);
+  assert.deepEqual(await send(2, null), DONE);
+});
+
+test('글이 잘려 번호가 보이지 않은 항목은 누르지 않는다', async () => {
+  const page = open(`<button>처음</button><p>${'가'.repeat(19_990)}</p><button>마지막</button>`);
+  let clicked = 0;
+  page.document.addEventListener('click', () => clicked++);
+  const { screen } = await page.read();
+  assert.equal(screen.truncated, true);
+  assert.equal(screen.items.length, 1);
+  assertFailed(await page.click(2), 'ELEMENT_NOT_FOUND');
+  assert.equal(clicked, 0);
+});
+
+test('브라우저가 받지 않는 값이면 원래 값을 그대로 두고 페이지에도 알리지 않는다', async () => {
+  const page = open('<input aria-label="날짜" type="date" value="2027-01-10">');
+  const input = page.document.querySelector('input');
+  let changed = 0;
+  input.addEventListener('input', () => changed++);
+  input.addEventListener('change', () => changed++);
+  await page.read();
+  assertFailed(await page.input(1, '1월 11일'), 'VALUE_MISMATCH');
+  assert.equal(input.value, '2027-01-10');
+  assert.equal(changed, 0);
+});
+
+test('예상하지 못한 오류는 읽기면 PAGE_LOAD_FAILED, 쓰기면 RESULT_UNKNOWN', async () => {
+  const page = open('<button>누르기</button><a href="/list">목록</a>');
+  await page.read();
+  const fail = () => {
+    throw new Error('페이지 오류');
+  };
+  page.document.querySelector('button').click = fail;
+  page.document.querySelector('a').click = fail;
+  const failed = (errorCode) => ({ status: 'FAILED', errorCode, screen: null });
+  const click = { type: 'CLICK', screenCommandId: 1, elementNo: 1 };
+  assert.deepEqual(await page.send(click), failed('RESULT_UNKNOWN'));
+  assert.deepEqual(await page.send({ ...click, isWrite: undefined }), failed('RESULT_UNKNOWN'));
+  assert.deepEqual(await page.send({ ...click, elementNo: 2, isWrite: false }), failed('PAGE_LOAD_FAILED'));
+  page.document.body.remove();
+  assert.deepEqual(await page.read(), failed('PAGE_LOAD_FAILED'));
+});
+
+test('입력과 제출은 isWrite가 false로 잘못 와도 RESULT_UNKNOWN', async () => {
+  const unknown = { status: 'FAILED', errorCode: 'RESULT_UNKNOWN', screen: null };
+  const fail = () => {
+    throw new Error('페이지 오류');
+  };
+  const page = await openFilled();
+  await page.read();
+  page.document.querySelector('button').click = fail;
+  page.document.getElementById('name').focus = fail;
+  const command = { isWrite: false, screenCommandId: 7 };
+  const submit = { ...command, type: 'CLICK', elementNo: 6, expectedValues: APPROVED };
+  assert.deepEqual(await page.send(submit), unknown);
+  assert.deepEqual(await page.send({ ...command, type: 'INPUT', elementNo: 1, value: '김민지' }), unknown);
+});
+
+test('읽기로 표시된 CLICK은 링크만 누른다', async () => {
+  const page = open(`
+    <button>예약</button><button type="button">좋아요</button><div role="button">접기</div>
+    <a href="#" onclick="">삭제</a><a href="/list">목록</a>
+    <h1>신청</h1><form><button>신청하기</button></form>`);
+  const clicked = [];
+  page.document.addEventListener('click', (event) => {
+    event.preventDefault();
+    clicked.push(event.target.textContent);
+  });
+  await page.read();
+  const send = (elementNo, isWrite) =>
+    page.send({ type: 'CLICK', screenCommandId: 1, elementNo, isWrite, expectedTarget: null, expectedValues: null });
+  for (const elementNo of [1, 2, 3, 4]) {
+    assertFailed(await send(elementNo, false), 'ELEMENT_NOT_FOUND', String(elementNo));
+  }
+  // 제출 버튼은 제출 대상이 없는 것이 먼저임
+  assertFailed(await send(6, false), 'SCREEN_CHANGED');
+  assert.deepEqual(clicked, []);
+  assert.deepEqual(await send(5, false), DONE);
+  assert.deepEqual(await send(1, true), DONE);
+  assert.deepEqual(clicked, ['목록', '예약']);
 });

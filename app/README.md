@@ -61,7 +61,7 @@ npx expo start
 
 ## 화면을 읽고 조작하는 스크립트
 
-> 명령과 결과의 형식은 [공통 계약](../docs/contracts/02-browser.md)을 따릅니다. 지금 스크립트는 계약 1.1.0에 맞춰져 있습니다.
+> 명령과 결과의 형식은 [공통 계약](../docs/contracts/02-browser.md)을 따릅니다. 지금 스크립트는 계약 1.2.0에 맞춰져 있습니다.
 
 `src/browser/page-script.ts`의 `buildPageScript(command)`가 WebView에 넣을 코드를 만듭니다. 페이지 안에서는 계약의 `executeCommand(command)`가 실행됩니다.
 
@@ -81,6 +81,10 @@ const { commandId, result } = JSON.parse(event.nativeEvent.data) as PageMessage;
 - **실패해도 화면이 함께 올 수 있습니다.** 참고용이라 그 화면의 번호로는 명령을 보내지 않습니다. 다음 명령을 보내려면 `READ`부터 실행합니다.
 - **허용한 사이트에서만 실행합니다.** 지금 페이지가 `siteOrigin`과 다르면 아무것도 하지 않고 `screen` 없이 `SITE_NOT_ALLOWED`로 답합니다. `CLICK` 뒤에 이어서 실행하는 `READ`도 같으므로, 원래 명령의 `siteOrigin`을 그대로 넣습니다.
 - **비밀번호, 인증번호, 카드 정보 칸은 읽거나 입력하지 않습니다.** 인증번호와 카드 정보는 `autocomplete`가 `one-time-code`이거나 `cc-`로 시작하는 칸만 알아봅니다. `hasPasswordField`는 비밀번호 칸이 있을 때만 `true`입니다.
+- **누르거나 입력하기 전에 스크립트가 화면을 비교합니다.** 마지막으로 읽은 뒤 주소, 항목(번호·종류·이름), 제출 대상 중 하나라도 바뀌었으면 실행하지 않고 `SCREEN_CHANGED`로 답합니다. 페이지가 새로 열렸을 때도 같습니다. 화면은 그대로인데 번호가 없거나 종류가 맞지 않으면 `ELEMENT_NOT_FOUND`입니다. 앱은 화면을 따로 비교하지 않고 받은 코드를 그대로 서버에 보냅니다.
+- **제출 버튼에는 `expectedTarget`이 꼭 필요합니다.** 없거나 지금 제출 대상과 다르면 누르지 않고 `SCREEN_CHANGED`로 답합니다.
+- **읽기로 표시된 `CLICK`은 링크만 누릅니다.** `isWrite`가 `false`인데 누를 항목이 버튼이면 종류가 맞지 않는 것으로 보고 `ELEMENT_NOT_FOUND`로 답합니다.
+- **예상하지 못한 오류가 나면 `isWrite`로 나눠 답합니다.** 읽기는 `PAGE_LOAD_FAILED`, 쓰기는 `RESULT_UNKNOWN`입니다. 입력과 제출은 `isWrite`가 `false`로 잘못 와도 쓰기로 봅니다.
 - **제출하기 전에 스크립트가 값을 비교합니다.** `expectedValues`의 칸 번호, 항목 이름, 값이 화면과 하나라도 다르거나, 승인하지 않은 칸에 값이 있으면 누르지 않고 `VALUE_MISMATCH`로 답합니다. 제출 버튼에 `expectedValues`가 없으면 승인한 칸이 없는 것으로 보고, 폼에 값이 하나라도 있으면 막습니다. 사이트가 스스로 넣는 숨은 값(`type=hidden`)은 비교하지 않습니다.
 - **입력하기 전에 칸 이름을 비교합니다.** `INPUT`의 `label`이 지금 칸의 이름과 다르면 입력하지 않고 `SCREEN_CHANGED`로 답합니다.
 - **`items`와 `submissionTargets`는 고치지 않고 서버에 보냅니다.** 폼의 이름도, 폼 앞의 제목도 없는 제출 버튼은 `submissionTargets`에 없습니다.
@@ -90,7 +94,7 @@ const { commandId, result } = JSON.parse(event.nativeEvent.data) as PageMessage;
 - **메시지는 페이지도 보낼 수 있습니다.** 기다리는 `commandId`와 다른 메시지는 버립니다.
 - **읽지 못하는 것:** `iframe`과 shadow DOM의 내용, 파일 칸, 글을 꾸미는 편집기(`contenteditable`)
 
-스크립트를 고칠 때는 `src/browser/page-runtime.js`를 고치고 아래 명령으로 앱에 넣을 파일을 다시 만듭니다. PC 브라우저의 개발자 도구에 이 파일을 붙여 넣고 `await __hedge.executeCommand({ commandId: 1, type: 'READ', siteOrigin: location.origin })`를 실행하면 앱 없이 시험할 수 있습니다.
+스크립트를 고칠 때는 `src/browser/page-runtime.js`를 고치고 아래 명령으로 앱에 넣을 파일을 다시 만듭니다. PC 브라우저의 개발자 도구에 이 파일을 붙여 넣고 `await __hedge.executeCommand({ commandId: 1, type: 'READ', isWrite: false, siteOrigin: location.origin })`를 실행하면 앱 없이 시험할 수 있습니다.
 
 ```bash
 npm run build:page-script

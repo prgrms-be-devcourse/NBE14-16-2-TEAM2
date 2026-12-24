@@ -18,6 +18,7 @@ export type Command = {
   direction: 'UP' | 'DOWN' | null;
   // 제출하는 CLICK에서만 사용. 하나라도 화면과 다르면 누르지 않고 VALUE_MISMATCH로 답함
   expectedValues: { elementNo: number; label: string; value: string }[] | null;
+  // 제출하는 CLICK에서만 사용. 없거나 지금 제출 대상과 다르면 누르지 않고 SCREEN_CHANGED로 답함
   expectedTarget: SubmissionTarget | null;
   expiresAt: string;
 };
@@ -32,6 +33,7 @@ export type PageErrorCode =
   | 'SCREEN_CHANGED'
   | 'VALUE_MISMATCH'
   | 'SITE_NOT_ALLOWED'
+  | 'PAGE_LOAD_FAILED'
   | 'RESULT_UNKNOWN';
 
 export type ScreenItem = {
