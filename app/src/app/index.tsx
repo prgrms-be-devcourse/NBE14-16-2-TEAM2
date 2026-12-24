@@ -1,6 +1,11 @@
 import { Redirect } from 'expo-router';
 
-// 앱의 시작 주소. 로그인 기능이 생기면 토큰 유무에 따라 채팅 또는 로그인으로 분기
+import { getToken } from '@/auth/token-store';
+
+// 앱의 시작 주소. 저장한 토큰이 있으면 채팅, 없으면 로그인으로 이동
 export default function Index() {
+  if (getToken() !== null) {
+    return <Redirect href="/chat" />;
+  }
   return <Redirect href="/login" />;
 }

@@ -1,3 +1,7 @@
+import { router } from 'expo-router';
+
+import { clearToken, getToken } from '@/auth/token-store';
+
 // 서버 요청을 한곳에서 처리하는 공통 함수. 화면에서는 fetch를 직접 쓰지 않음
 
 const TIMEOUT_MS = 10_000;
@@ -37,6 +41,7 @@ type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   headers?: Record<string, string>;
+  withToken?: boolean; // 회원가입과 로그인만 false. 나머지 요청에는 저장한 토큰을 붙임
 };
 
 // 성공하면 응답 본문을 반환하고, 실패하면 항상 ApiError를 던짐. 본문이 없는 응답(204)은 undefined
@@ -49,13 +54,34 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     });
   }
 
-  const { status, ok, text } = await send(`${baseUrl.replace(/\/+$/, '')}${path}`, options);
+  const token = options.withToken === false ? null : getToken();
+  const { status, ok, text } = await send(`${baseUrl.replace(/\/+$/, '')}${path}`, {
+    ...options,
+    headers: { ...options.headers, ...(token === null ? {} : { Authorization: `Bearer ${token}` }) },
+  });
+  if (status === 401 && token !== null) {
+    await expireLogin(token);
+  }
   const body = parseJson(text, status);
 
   if (!ok) {
     throw new ApiError(isErrorBody(body) ? body : invalidResponse(status), status);
   }
   return body as T;
+}
+
+// 토큰이 만료됐거나 올바르지 않을 때 토큰을 지우고 로그인 화면으로 이동
+async function expireLogin(token: string) {
+  // 답을 기다리는 동안 새로 로그인했으면 새 토큰을 지우지 않음
+  if (getToken() !== token) {
+    return;
+  }
+  await clearToken();
+  // 위에 쌓인 화면을 먼저 닫음. 뒤로 가기로 로그인한 화면에 돌아오지 않게 하기 위함
+  if (router.canDismiss()) {
+    router.dismissAll();
+  }
+  router.replace('/login');
 }
 
 async function send(url: string, { method = 'GET', body, headers }: RequestOptions) {
