@@ -514,8 +514,10 @@ class TaskFlowTest extends IntegrationTestSupport {
         long taskId = submitting();
         ClaimedCommand click = delivered ? phone.claim().orElseThrow() : null;
         CommandResult result = delivered ? phone.execute(click) : null;
-        jdbcClient.sql("UPDATE browser_commands SET expires_at = UTC_TIMESTAMP(6) WHERE task_id = ? AND type = 'CLICK'")
-            .param(taskId).update();
+        // 만료는 서버의 시계로 판단함. MySQL 컨테이너의 시계와 조금 어긋나도 확실히 지난 시각이 되게 함
+        jdbcClient.sql("""
+            UPDATE browser_commands SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE WHERE task_id = ? AND type = 'CLICK'
+            """).param(taskId).update();
 
         assertThat(phone.claim()).isEmpty();
         if (delivered) {
