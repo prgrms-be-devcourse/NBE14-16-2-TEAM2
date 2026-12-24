@@ -711,3 +711,18 @@ test('예상하지 못한 오류는 읽기면 PAGE_LOAD_FAILED, 쓰기면 RESULT
   page.document.body.remove();
   assert.deepEqual(await page.read(), failed('PAGE_LOAD_FAILED'));
 });
+
+test('입력과 제출은 isWrite가 false로 잘못 와도 RESULT_UNKNOWN', async () => {
+  const unknown = { status: 'FAILED', errorCode: 'RESULT_UNKNOWN', screen: null };
+  const fail = () => {
+    throw new Error('페이지 오류');
+  };
+  const page = await openFilled();
+  await page.read();
+  page.document.querySelector('button').click = fail;
+  page.document.getElementById('name').focus = fail;
+  const command = { isWrite: false, screenCommandId: 7 };
+  const submit = { ...command, type: 'CLICK', elementNo: 6, expectedValues: APPROVED };
+  assert.deepEqual(await page.send(submit), unknown);
+  assert.deepEqual(await page.send({ ...command, type: 'INPUT', elementNo: 1, value: '김민지' }), unknown);
+});

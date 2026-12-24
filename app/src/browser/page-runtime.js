@@ -78,9 +78,14 @@
         return { status: 'FAILED', errorCode: error.errorCode, screen: captureSafely() };
       }
       // 예상하지 못한 오류. 쓰기는 어디까지 실행됐는지 알 수 없으므로 다시 실행하지 않게 함
-      const errorCode = command.isWrite === false ? 'PAGE_LOAD_FAILED' : 'RESULT_UNKNOWN';
+      const errorCode = isWriteCommand(command) ? 'RESULT_UNKNOWN' : 'PAGE_LOAD_FAILED';
       return { status: 'FAILED', errorCode, screen: null };
     }
+  }
+
+  // 입력과 제출은 isWrite가 false로 잘못 와도 쓰기로 봄. 읽기 실패로 답하면 다시 실행되어 두 번 제출될 수 있음
+  function isWriteCommand({ type, isWrite, expectedTarget, expectedValues }) {
+    return isWrite !== false || type === 'INPUT' || Boolean(expectedTarget || expectedValues);
   }
 
   // 실패한 뒤의 화면. 참고용이라 여기 적힌 번호로는 명령을 받지 않음
