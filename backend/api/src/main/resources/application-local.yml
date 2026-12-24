@@ -1,0 +1,4 @@
+# local 프로필은 토큰을 검사하지 않으므로 공개된 값이어도 됨. 다른 환경에서 사용 금지
+hedge:
+  jwt:
+    secret: local-profile-only-not-a-secret-value
