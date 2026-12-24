@@ -13,6 +13,7 @@ Version: **1.0.0 (병합 전 후보)** · HEDGEV2-58 · 2026-12-24
 | C 웹페이지 | [02-browser.md](02-browser.md), 01의 PageReader | HEDGEV2-24~27 |
 | D 앱 | [02-browser.md](02-browser.md), [03-task-approval.md](03-task-approval.md) | HEDGEV2-28~30, 32, 49 |
 | 모두 | [fixtures.json](fixtures.json), [검증·변경 절차](#검증과-변경) | HEDGEV2-33, 55 |
+| 모두 | [확인할 안건](open-questions.md): 파트 사이에 물어볼 것과 결정 | 작업을 시작할 때마다 |
 
 기준 develop: `fc9773c255cdb14440e6a1ce82f9b835e6cc2936`. A의 실제 Java 인터페이스 후보는 [PR #7](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/7) head `2564eee620a1b75f963d80fa655c98a58e3e875b`. 해당 PR은 이 계약을 작성할 때 아직 열려 있었다. 새 가상 AgentLoop를 중복 작성하지 않는다.
 
