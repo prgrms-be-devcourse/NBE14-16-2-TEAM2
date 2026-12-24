@@ -15,6 +15,7 @@ record FakeScreen(Page page, List<Input> inputs, Optional<Submit> submit) {
     private static final Pattern SUBMIT = Pattern.compile("\\[(\\d+)] (.+) 버튼 \\(제출 대상: (.*)\\)");
 
     private static final String EMPTY = "비어 있음";
+    private static final String NO_NAME = "이름 없음";
 
     // value는 화면에 지금 들어 있는 값. 비어 있으면 빈 문자열
     record Input(int elementNo, String label, String value, List<String> options, boolean readOnly) {
@@ -43,7 +44,9 @@ record FakeScreen(Page page, List<Input> inputs, Optional<Submit> submit) {
         return new FakeScreen(page, inputs, Optional.ofNullable(submit));
     }
 
-    boolean hasDuplicateLabel() {
-        return inputs.stream().map(Input::label).distinct().count() < inputs.size();
+    // 이름만으로는 어느 칸인지 정할 수 없음
+    boolean hasUnclearLabel() {
+        return inputs.stream().map(Input::label).distinct().count() < inputs.size()
+            || inputs.stream().anyMatch(input -> input.label().equals(NO_NAME));
     }
 }
