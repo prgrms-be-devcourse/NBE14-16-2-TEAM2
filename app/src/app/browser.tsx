@@ -80,6 +80,7 @@ export default function BrowserScreen() {
         const command = createTestCommand(pageUrl, {
           type: 'INPUT',
           elementNo: field.elementNo,
+          label: field.label,
           value: field.value,
           screenCommandId,
         });

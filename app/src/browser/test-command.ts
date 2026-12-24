@@ -21,6 +21,7 @@ export function createTestCommand(
     url: null,
     screenCommandId: null,
     elementNo: null,
+    label: null,
     value: null,
     direction: null,
     expectedValues: null,
