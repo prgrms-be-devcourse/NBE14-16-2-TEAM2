@@ -77,13 +77,15 @@ const { commandId, result } = JSON.parse(event.nativeEvent.data) as PageMessage;
 | `CLICK` | 성공하면 `screen`이 `null`로 옵니다. 새 페이지가 뜨거나 화면이 멈춘 뒤, 같은 `commandId`로 `READ`를 실행해 받은 `result`를 서버에 보냅니다. |
 
 - **실패해도 화면이 함께 올 수 있습니다.** 참고용이라 그 화면의 번호로는 명령을 보내지 않습니다. 다음 명령을 보내려면 `READ`부터 실행합니다.
+- **허용한 사이트에서만 실행합니다.** 지금 페이지가 `siteOrigin`과 다르면 아무것도 하지 않고 `screen` 없이 `SITE_NOT_ALLOWED`로 답합니다. `CLICK` 뒤에 이어서 실행하는 `READ`도 같으므로, 원래 명령의 `siteOrigin`을 그대로 넣습니다.
+- **비밀번호, 인증번호, 카드 정보 칸은 읽거나 입력하지 않습니다.** 인증번호와 카드 정보는 `autocomplete`가 `one-time-code`이거나 `cc-`로 시작하는 칸만 알아봅니다. `hasPasswordField`는 비밀번호 칸이 있을 때만 `true`입니다.
 - **스크립트는 매번 함께 들어갑니다.** 페이지가 바뀌었는지 앱이 확인하지 않아도 됩니다.
 - **결과가 오지 않을 수 있습니다.** 입력만 해도 다른 페이지로 넘어가는 사이트가 있습니다. 결과가 오기 전에 새 페이지가 뜨면 `CLICK`처럼 `READ`를 이어서 실행합니다.
 - **새 창으로 열리는 링크:** WebView에 `setSupportMultipleWindows={false}`를 넣어야 같은 화면에서 열립니다.
 - **메시지는 페이지도 보낼 수 있습니다.** 기다리는 `commandId`와 다른 메시지는 버립니다.
 - **읽지 못하는 것:** `iframe`과 shadow DOM의 내용, 파일 칸, 글을 꾸미는 편집기(`contenteditable`)
 
-스크립트를 고칠 때는 `src/browser/page-runtime.js`를 고치고 아래 명령으로 앱에 넣을 파일을 다시 만듭니다. PC 브라우저의 개발자 도구에 이 파일을 붙여 넣고 `await __hedge.executeCommand({ commandId: 1, type: 'READ' })`를 실행하면 앱 없이 시험할 수 있습니다.
+스크립트를 고칠 때는 `src/browser/page-runtime.js`를 고치고 아래 명령으로 앱에 넣을 파일을 다시 만듭니다. PC 브라우저의 개발자 도구에 이 파일을 붙여 넣고 `await __hedge.executeCommand({ commandId: 1, type: 'READ', siteOrigin: location.origin })`를 실행하면 앱 없이 시험할 수 있습니다.
 
 ```bash
 npm run build:page-script

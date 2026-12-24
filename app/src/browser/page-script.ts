@@ -28,6 +28,7 @@ export type PageErrorCode =
   | 'ELEMENT_NOT_FOUND'
   | 'SCREEN_CHANGED'
   | 'VALUE_MISMATCH'
+  | 'SITE_NOT_ALLOWED'
   | 'RESULT_UNKNOWN';
 
 export type Screen = {

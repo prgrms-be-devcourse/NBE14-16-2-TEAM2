@@ -46,7 +46,15 @@ function open(body, url = 'https://example.com/apply') {
   let commandId = 0;
   // 앱과 주고받는 것처럼 결과를 JSON으로 바꿨다가 읽음
   const send = async (command) =>
-    JSON.parse(JSON.stringify(await window.__hedge.executeCommand({ commandId: ++commandId, ...command })));
+    JSON.parse(
+      JSON.stringify(
+        await window.__hedge.executeCommand({
+          commandId: ++commandId,
+          siteOrigin: window.location.origin,
+          ...command,
+        }),
+      ),
+    );
   return {
     window,
     document: window.document,
@@ -239,6 +247,99 @@ test('20000자를 넘으면 줄 단위로 자르고 알린다', async () => {
   assert.equal(screen.truncated, true);
   assert.ok(screen.text.length <= 20000);
   assert.match(screen.text, /\n\[\d+\] 가{150} 버튼$/);
+});
+
+test('한 줄이 20000자를 넘으면 그 줄은 글자 단위로 자른다', async () => {
+  const long = '가'.repeat(50000);
+  const only = await open(`<p>${long}</p>`).read();
+  assert.equal(only.screen.text, '가'.repeat(20000));
+  assert.equal(only.screen.truncated, true);
+
+  const titled = await open(`<h1>제목</h1><p>${long}</p><button>확인</button>`).read();
+  assert.equal(titled.screen.text, `제목\n${'가'.repeat(19997)}`);
+
+  const emoji = await open(`<p>가${'😀'.repeat(20000)}</p>`).read();
+  assert.equal(emoji.screen.text, `가${'😀'.repeat(9999)}`);
+
+  // 항목 번호가 잘리는 자리에 걸리면 그 줄은 적지 않음
+  const numbered = await open(`<p>${'가'.repeat(19997)}</p><textarea>${long}</textarea>`).read();
+  assert.equal(numbered.screen.text, '가'.repeat(19997));
+});
+
+test('허용한 사이트가 아니면 실행하지 않고 화면도 넘기지 않는다', async () => {
+  const page = open(FORM, 'https://evil.test/apply');
+  await page.read();
+  const denied = { status: 'FAILED', errorCode: 'SITE_NOT_ALLOWED', screen: null };
+  for (const siteOrigin of ['https://example.com', 'http://evil.test', 'https://evil.test:8443', null]) {
+    const command = { siteOrigin, screenCommandId: 1 };
+    assert.deepEqual(await page.send({ ...command, type: 'READ' }), denied);
+    assert.deepEqual(await page.send({ ...command, type: 'CLICK', elementNo: 6 }), denied);
+    assert.deepEqual(await page.send({ ...command, type: 'INPUT', elementNo: 1, value: '값' }), denied);
+    assert.deepEqual(await page.send({ ...command, type: 'SCROLL', direction: 'DOWN' }), denied);
+  }
+  assert.deepEqual(page.submitted, []);
+  assert.equal(page.document.getElementById('name').value, '');
+  assert.equal(page.window.scrolled, undefined);
+});
+
+test('글자가 같은 선택지가 둘이면 고르지 않는다', async () => {
+  const page = open(`
+    <select aria-label="시간"><option value="">골라 주세요</option><option value="1">오전</option><option value="2">오전</option><option value="3">오후</option></select>
+    <fieldset><legend>장소</legend>
+      <label><input type="radio" name="place" value="a"> 강남</label>
+      <label><input type="radio" name="place" value="b"> 강남</label>
+    </fieldset>`);
+  await page.read();
+  const send = (elementNo, value) =>
+    page.send({ type: 'INPUT', screenCommandId: 1, elementNo, value });
+  assertFailed(await send(1, '오전'), 'VALUE_MISMATCH');
+  assertFailed(await send(2, '강남'), 'VALUE_MISMATCH');
+  assert.equal(page.document.querySelector('select').value, '');
+  assert.equal(page.document.querySelector('input:checked'), null);
+  assert.equal((await send(1, '오후')).status, 'DONE');
+});
+
+test('인증번호와 카드 정보 칸은 번호를 붙이지 않고 내용도 읽지 않는다', async () => {
+  const page = open(`
+    <input aria-label="인증번호" autocomplete="one-time-code" value="secret-1">
+    <input aria-label="카드 번호" autocomplete="section-a billing CC-number" value="secret-2">
+    <select aria-label="유효 월" autocomplete="cc-exp-month"><option>secret-3</option></select>
+    <input aria-label="이메일" autocomplete="email" value="a@example.com">`);
+  const { screen } = await page.read();
+  assert.equal(
+    screen.text,
+    [
+      '인증번호 입력칸 (인증번호나 카드 정보 칸이라 읽거나 입력하지 않음)',
+      '카드 번호 입력칸 (인증번호나 카드 정보 칸이라 읽거나 입력하지 않음)',
+      '유효 월 선택 (인증번호나 카드 정보 칸이라 읽거나 입력하지 않음)',
+      '[1] 이메일 입력칸: a@example.com',
+    ].join('\n'),
+  );
+  assert.equal(screen.hasPasswordField, false);
+
+  // 번호를 고른 뒤 인증번호 칸으로 바뀐 경우
+  page.document.querySelector('[autocomplete=email]').autocomplete = 'one-time-code';
+  assertFailed(await page.input(1, '1234'), 'ELEMENT_NOT_FOUND');
+});
+
+test('필수 칸은 줄 끝에 (필수)를 붙인다', async () => {
+  const { screen } = await open(`
+    <input aria-label="이름" required><input aria-label="메모">
+    <input aria-label="고정" value="값" readonly required>
+    <select aria-label="분야" aria-required="true"><option>백엔드</option></select>
+    <input type="radio" name="방식" value="온라인"><input type="radio" name="방식" value="오프라인" required>
+    <div role="radiogroup" aria-label="장소" aria-required="true"><input type="radio" name="place" value="강남"></div>`).read();
+  assert.equal(
+    screen.text,
+    [
+      '[1] 이름 입력칸: 비어 있음 (필수)',
+      '[2] 메모 입력칸: 비어 있음',
+      '[3] 고정 입력칸: 값 (바꿀 수 없음)',
+      '[4] 분야 선택: 백엔드 (고를 수 있는 값: 백엔드) (필수)',
+      '[5] 방식 선택: 비어 있음 (고를 수 있는 값: 온라인 | 오프라인) (필수)',
+      '[6] 장소 선택: 비어 있음 (고를 수 있는 값: 강남) (필수)',
+    ].join('\n'),
+  );
 });
 
 test('스크립트를 다시 넣어도 읽은 번호가 유지된다', async () => {

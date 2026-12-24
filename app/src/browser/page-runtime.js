@@ -50,6 +50,10 @@
   // 공통 계약(docs/contracts/02-browser.md)의 명령 하나를 받아 결과 하나를 반환
   // CLICK은 페이지가 넘어가면 스크립트가 사라지므로 screen 없이 답하고, 앱이 이어서 READ를 부름
   async function executeCommand(command) {
+    // 허용한 사이트가 아니면 아무것도 실행하지 않고 화면도 넘기지 않음
+    if (command.siteOrigin !== location.origin) {
+      return { status: 'FAILED', errorCode: 'SITE_NOT_ALLOWED', screen: null };
+    }
     try {
       switch (command.type) {
         case 'READ':
@@ -104,7 +108,7 @@
 
   function input(item, value) {
     const { element } = item;
-    if (isPassword(element)) {
+    if (isSecret(element)) {
       throw new CommandError('ELEMENT_NOT_FOUND');
     }
     if (typeof value !== 'string' || element.readOnly) {
@@ -120,10 +124,12 @@
         element.click();
       }
     } else if (item.kind === CHOICE) {
-      const option = optionsOf(item).find((candidate) => candidate.text === value);
-      if (!option) {
+      const matches = optionsOf(item).filter((candidate) => candidate.text === value);
+      // 글자가 같은 선택지가 여럿이면 어느 것을 승인했는지 알 수 없음
+      if (matches.length !== 1) {
         throw new CommandError('VALUE_MISMATCH');
       }
+      const [option] = matches;
       if (element.type === 'radio') {
         if (!option.element.checked) {
           option.element.click();
@@ -205,6 +211,8 @@
       if (isPassword(item.element)) {
         hasPasswordField = true;
         addLine(`${item.label} 입력칸 (비밀번호 칸이라 읽거나 입력하지 않음)`);
+      } else if (isSecret(item.element)) {
+        addLine(`${item.label} ${item.kind} (인증번호나 카드 정보 칸이라 읽거나 입력하지 않음)`);
       } else if (item.element.type === 'file') {
         addLine(`${item.label} 파일 칸 (지원하지 않음)`);
       } else if (isDisabled(item)) {
@@ -216,8 +224,9 @@
           submissionTargets.push({ elementNo: items.length, ...target });
         }
         // 모델이 승인받을 제출 대상을 화면에서 그대로 옮겨 적을 수 있게 함께 적음
-        const suffix = target ? ` (제출 대상: ${target.contextLabel})` : '';
-        addLine(`[${items.length}] ${describe(item)}${suffix}`);
+        const targetText = target ? ` (제출 대상: ${target.contextLabel})` : '';
+        const requiredText = isRequired(item) ? ' (필수)' : '';
+        addLine(`[${items.length}] ${describe(item)}${targetText}${requiredText}`);
       }
     }
 
@@ -287,17 +296,32 @@
     breakLine();
 
     const text = lines.join('\n');
-    const truncated = text.length > MAX_TEXT;
     const page = {
       url: location.href.slice(0, MAX_URL),
       title: document.title.slice(0, MAX_TITLE) || null,
-      // 번호가 중간에서 끊기지 않도록 줄 단위로 자름
-      text: truncated ? text.slice(0, text.lastIndexOf('\n', MAX_TEXT)) : text,
-      truncated,
+      text: truncate(text),
+      truncated: text.length > MAX_TEXT,
       hasPasswordField,
       submissionTargets,
     };
     return { items, page };
+  }
+
+  // 번호가 중간에서 끊기지 않도록 줄 단위로 자름. 한 줄이 한도보다 길면 그 줄만 글자 단위로 자름
+  function truncate(text) {
+    if (text.length <= MAX_TEXT) {
+      return text;
+    }
+    const lineBreak = text.lastIndexOf('\n', MAX_TEXT);
+    const [cutLine] = text.slice(lineBreak + 1).split('\n', 1);
+    if (cutLine.length <= MAX_TEXT) {
+      return text.slice(0, lineBreak);
+    }
+    // 반쪽만 남은 이모지나 항목 번호는 뺌
+    return text
+      .slice(0, MAX_TEXT)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .replace(/\n(\[\d*\]?)?$/, '');
   }
 
   // ───── 제출 대상 ─────
@@ -416,6 +440,27 @@
       passwordFields.add(element);
     }
     return passwordFields.has(element) || /password/i.test(element.getAttribute('autocomplete') ?? '');
+  }
+
+  // 비밀번호처럼 내용을 읽거나 입력하지 않는 칸. 인증번호와 카드 정보도 포함
+  function isSecret(element) {
+    return (
+      isPassword(element) ||
+      /(^|\s)(one-time-code|cc-)/i.test(element.getAttribute('autocomplete') ?? '')
+    );
+  }
+
+  function isRequired({ element }) {
+    if (element.readOnly) {
+      return false;
+    }
+    const candidates =
+      element.type === 'radio'
+        ? [...radioGroup(element), element.closest('[role=radiogroup]')]
+        : [element];
+    return candidates.some(
+      (candidate) => candidate?.required || candidate?.getAttribute('aria-required') === 'true',
+    );
   }
 
   function isDisabled(item) {
