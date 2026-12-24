@@ -1,6 +1,6 @@
 # 햇지 백엔드
 
-Java 21, Spring Boot 4.2, MySQL 8.4를 씁니다. 지금은 뼈대만 있고 로그인, 작업, 승인 같은 기능은 아직 없습니다.
+Java 21, Spring Boot 4.2, MySQL 8.4를 씁니다. 작업과 승인 같은 기능은 아직 없습니다.
 
 ## 처음 실행하기
 
@@ -63,16 +63,17 @@ curl -X POST http://localhost:8080/api/dev/sample-jobs
 
 | 파트 | 폴더 | 내용 |
 | --- | --- | --- |
-| A | `agent-core`의 `com.hedge.agent`, `com.hedge.device` | 에이전트 루프, 도구 네 개의 규격, 검색, 기기 |
+| A | `agent-core`의 `com.hedge.agent`, `com.hedge.device`, `com.hedge.user`, `api`의 `com.hedge.api.auth` | 에이전트 루프, 도구 네 개의 규격, 검색, 기기, 회원가입과 로그인 |
 | B | `agent-core`의 `com.hedge.task`, `com.hedge.browser`, `worker` | 작업, 승인, 폰에 보낼 명령, 큐 처리 |
 | C | `agent-core`의 `com.hedge.web` | 공개 페이지 읽기, 지켜보기 |
-| 정하는 중 | `api`의 `com.hedge.api.auth`, `site`, `settings` (새로 만들기) | 로그인, 사이트, 설정 API |
+| 정하는 중 | `api`의 `com.hedge.api.site`, `settings` (새로 만들기) | 사이트, 설정 API |
 
 컨트롤러는 `api`의 `com.hedge.api.<기능>`에 둡니다.
 
 ## 함께 지킬 것
 
 - **사용자 ID:** 컨트롤러에서 `@AuthenticationPrincipal Long userId`로 받습니다. 요청 본문의 ID는 믿지 않습니다. `local` 프로필에서는 항상 임시 사용자 1번입니다.
+- **로그인:** `local`이 아닌 환경에서는 `Authorization: Bearer {accessToken}` 헤더가 있어야 합니다. 토큰은 7일 동안 유효합니다. `local` 프로필에서도 회원가입과 로그인을 호출할 수 있지만, 토큰은 검사하지 않습니다.
 - **기기 ID:** `local` 프로필에는 임시 사용자의 테스트 기기 1번이 있습니다. 앱 없이 시험할 때 `Device-Id: 1` 헤더를 보냅니다.
 - **오류:** 기능별로 `ErrorCode` enum을 만들고 `BusinessException`을 던집니다. 응답 형식은 자동으로 맞춰집니다. 성공 응답은 DTO를 그대로 반환합니다.
 - **엔티티:** `created_at`과 `updated_at`이 모두 있으면 `BaseEntity`, `created_at`만 있으면 `BaseCreatedEntity`를 상속합니다.

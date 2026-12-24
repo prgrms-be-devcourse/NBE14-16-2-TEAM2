@@ -12,3 +12,7 @@ management:
     web:
       exposure:
         include: health # 서버와 DB 상태 확인용. 다른 정보는 공개하지 않음
+
+hedge:
+  jwt:
+    secret: ${JWT_SECRET:} # 비어 있으면 서버가 켜지지 않음

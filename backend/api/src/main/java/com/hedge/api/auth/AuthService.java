@@ -1,0 +1,39 @@
+package com.hedge.api.auth;
+
+import com.hedge.api.security.TokenIssuer;
+import com.hedge.common.error.BusinessException;
+import com.hedge.user.User;
+import com.hedge.user.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final TokenIssuer tokenIssuer;
+
+    public User signUp(String email, String password) {
+        // DB의 중복 오류는 로그에 이메일을 남기므로 먼저 확인
+        if (userRepository.existsByEmail(email)) {
+            throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS);
+        }
+        try {
+            return userRepository.saveAndFlush(new User(email, passwordEncoder.encode(password)));
+        } catch (DataIntegrityViolationException e) {
+            // 같은 이메일로 동시에 가입한 경우
+            throw new BusinessException(AuthErrorCode.EMAIL_ALREADY_EXISTS, e);
+        }
+    }
+
+    public String logIn(String email, String password) {
+        return userRepository.findByEmail(email)
+            .filter(user -> passwordEncoder.matches(password, user.getPasswordHash()))
+            .map(user -> tokenIssuer.issue(user.getId()))
+            .orElseThrow(() -> new BusinessException(AuthErrorCode.INVALID_CREDENTIALS));
+    }
+}

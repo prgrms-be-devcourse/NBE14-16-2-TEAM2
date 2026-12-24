@@ -1,0 +1,4 @@
+# 모든 테스트에 적용. src/main의 application.yml 위에 덮어씀
+hedge:
+  jwt:
+    secret: test-only-not-a-secret-value-0123456789
