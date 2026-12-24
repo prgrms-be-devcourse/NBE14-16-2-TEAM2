@@ -21,6 +21,7 @@
 | `infra/` | 로컬 개발용 DB |
 | [`app/`](app/README.md) | Android 앱 |
 | [`docs/contracts/`](docs/contracts/README.md) | 파트 공통 인터페이스 계약과 JSON fixture |
+| [`practice/`](practice/README.md) | 앱 안의 브라우저로 조작해 보는 연습용 페이지 |
 
 ## 파트 사이의 합의 사항
 
