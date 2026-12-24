@@ -5,7 +5,7 @@ public enum ToolErrorCode {
 
     // 화면을 다시 읽고 번호를 다시 고름
     ELEMENT_NOT_FOUND,
-    // 화면을 다시 읽음. 제출하려던 것이었으면 새 PLAN으로 다시 승인받음
+    // 주소, 항목 구성, 제출 대상이 달라짐. 화면을 다시 읽고 새 PLAN으로 다시 승인받음
     SCREEN_CHANGED,
     // 제출하지 않았음. 새 PLAN으로 다시 승인받음
     VALUE_MISMATCH,

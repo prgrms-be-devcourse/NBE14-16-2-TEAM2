@@ -4,7 +4,7 @@ package com.hedge.agent.tool;
 public record ReadCall(String url) implements ToolCall {
 
     public ReadCall {
-        ToolCall.require(url == null || !url.isBlank(), "url은 비워 둘 수 없습니다. 지금 화면을 읽으려면 빼세요.");
+        url = ToolCall.blankToNull(url);
     }
 
     public boolean onPhone() {

@@ -29,9 +29,10 @@ public record ActCall(Type type, String url, Direction direction, Integer elemen
     }
 
     public ActCall {
+        url = ToolCall.blankToNull(url);
         inputs = inputs == null ? List.of() : List.copyOf(inputs);
         ToolCall.require(type != null, "type이 필요합니다.");
-        ToolCall.require((type == Type.OPEN) == ToolCall.hasText(url), "url은 OPEN에만 필요합니다.");
+        ToolCall.require((type == Type.OPEN) == (url != null), "url은 OPEN에만 필요합니다.");
         ToolCall.require((type == Type.SCROLL) == (direction != null), "direction은 SCROLL에만 필요합니다.");
         ToolCall.require((type == Type.CLICK) == (elementNo != null), "elementNo는 CLICK에만 필요합니다.");
         ToolCall.require((type == Type.INPUT) == !inputs.isEmpty(), "inputs는 INPUT에만 필요합니다.");

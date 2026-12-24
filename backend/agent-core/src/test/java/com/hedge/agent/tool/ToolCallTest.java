@@ -11,6 +11,7 @@ import com.hedge.agent.tool.AskCall.Status;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 class ToolCallTest {
@@ -44,9 +45,22 @@ class ToolCallTest {
     }
 
     @Test
+    @DisplayName("쓰지 않는 항목이 빈 문자열이면 없는 것으로 봄")
+    void treatsBlankAsMissing() {
+        assertThat(json.readValue("{\"url\":\"\"}", ReadCall.class).onPhone()).isTrue();
+        assertThat(json.readValue("{\"type\":\"CLICK\",\"url\":\"\",\"elementNo\":3}", ActCall.class))
+                .isEqualTo(ActCall.click(3));
+        assertThat(json.readValue(
+                "{\"type\":\"QUESTION\",\"content\":\"언제로 할까요?\",\"title\":\"\",\"target\":\"\",\"reason\":\" \"}",
+                AskCall.class))
+                .isEqualTo(AskCall.question("언제로 할까요?", List.of()));
+    }
+
+    @Test
     @DisplayName("규격에 맞지 않는 JSON은 읽을 때 거절함")
     void rejectsInvalidJson() {
         assertThatThrownBy(() -> json.readValue("{\"type\":\"OPEN\"}", ActCall.class))
+                .isInstanceOf(JacksonException.class)
                 .hasMessageContaining("url은 OPEN에만 필요합니다.");
     }
 
