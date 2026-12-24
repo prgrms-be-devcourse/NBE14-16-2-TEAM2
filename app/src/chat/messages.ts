@@ -1,5 +1,8 @@
 // 서버가 보내는 메시지. 공통 계약(docs/contracts/03-task-approval.md)의 카드 형식을 따름
 
+// 승인 API(POST /api/tasks/{taskId}/approval)의 decision
+export type Decision = 'APPROVE' | 'REJECT';
+
 export type Field = { label: string; value: string };
 
 type Option = { id: string; label: string };

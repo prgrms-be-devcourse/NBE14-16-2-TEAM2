@@ -50,23 +50,25 @@ export const SAMPLE_MESSAGES: Message[] = [
     },
     createdAt: '2027-01-05T09:01:00+09:00',
   },
-  {
-    id: 102,
-    taskId: 35,
-    role: 'AGENT',
-    type: 'RESULT',
-    content: '신청 내역에서 반영 확인',
-    payload: {
-      planVersion: 1,
-      siteOrigin: 'https://example.com',
-      targetUrl: 'https://example.com/meetup/apply',
-      status: 'DONE',
-      title: '백엔드 모임 신청 완료',
-      fields: [
-        { label: '이름', value: '김민수' },
-        { label: '참석 날짜', value: '1월 10일' },
-      ],
-    },
-    createdAt: '2027-01-05T09:02:00+09:00',
-  },
 ];
+
+// 승인하면 보여 줄 가짜 결과
+export const SAMPLE_RESULT: Message = {
+  id: 102,
+  taskId: 35,
+  role: 'AGENT',
+  type: 'RESULT',
+  content: '신청 내역에서 반영 확인',
+  payload: {
+    planVersion: 1,
+    siteOrigin: 'https://example.com',
+    targetUrl: 'https://example.com/meetup/apply',
+    status: 'DONE',
+    title: '백엔드 모임 신청 완료',
+    fields: [
+      { label: '이름', value: '김민수' },
+      { label: '참석 날짜', value: '1월 10일' },
+    ],
+  },
+  createdAt: '2027-01-05T09:02:00+09:00',
+};
