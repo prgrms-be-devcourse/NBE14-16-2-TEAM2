@@ -698,16 +698,18 @@ test('브라우저가 받지 않는 값이면 원래 값을 그대로 두고 페
 });
 
 test('예상하지 못한 오류는 읽기면 PAGE_LOAD_FAILED, 쓰기면 RESULT_UNKNOWN', async () => {
-  const page = open('<button>누르기</button>');
+  const page = open('<button>누르기</button><a href="/list">목록</a>');
   await page.read();
-  page.document.querySelector('button').click = () => {
+  const fail = () => {
     throw new Error('페이지 오류');
   };
+  page.document.querySelector('button').click = fail;
+  page.document.querySelector('a').click = fail;
   const failed = (errorCode) => ({ status: 'FAILED', errorCode, screen: null });
   const click = { type: 'CLICK', screenCommandId: 1, elementNo: 1 };
   assert.deepEqual(await page.send(click), failed('RESULT_UNKNOWN'));
   assert.deepEqual(await page.send({ ...click, isWrite: undefined }), failed('RESULT_UNKNOWN'));
-  assert.deepEqual(await page.send({ ...click, isWrite: false }), failed('PAGE_LOAD_FAILED'));
+  assert.deepEqual(await page.send({ ...click, elementNo: 2, isWrite: false }), failed('PAGE_LOAD_FAILED'));
   page.document.body.remove();
   assert.deepEqual(await page.read(), failed('PAGE_LOAD_FAILED'));
 });
@@ -725,4 +727,28 @@ test('입력과 제출은 isWrite가 false로 잘못 와도 RESULT_UNKNOWN', asy
   const submit = { ...command, type: 'CLICK', elementNo: 6, expectedValues: APPROVED };
   assert.deepEqual(await page.send(submit), unknown);
   assert.deepEqual(await page.send({ ...command, type: 'INPUT', elementNo: 1, value: '김민지' }), unknown);
+});
+
+test('읽기로 표시된 CLICK은 링크만 누른다', async () => {
+  const page = open(`
+    <button>예약</button><button type="button">좋아요</button><div role="button">접기</div>
+    <a href="#" onclick="">삭제</a><a href="/list">목록</a>
+    <h1>신청</h1><form><button>신청하기</button></form>`);
+  const clicked = [];
+  page.document.addEventListener('click', (event) => {
+    event.preventDefault();
+    clicked.push(event.target.textContent);
+  });
+  await page.read();
+  const send = (elementNo, isWrite) =>
+    page.send({ type: 'CLICK', screenCommandId: 1, elementNo, isWrite, expectedTarget: null, expectedValues: null });
+  for (const elementNo of [1, 2, 3, 4]) {
+    assertFailed(await send(elementNo, false), 'ELEMENT_NOT_FOUND', String(elementNo));
+  }
+  // 제출 버튼은 제출 대상이 없는 것이 먼저임
+  assertFailed(await send(6, false), 'SCREEN_CHANGED');
+  assert.deepEqual(clicked, []);
+  assert.deepEqual(await send(5, false), DONE);
+  assert.deepEqual(await send(1, true), DONE);
+  assert.deepEqual(clicked, ['목록', '예약']);
 });

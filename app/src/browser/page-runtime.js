@@ -150,10 +150,15 @@
     return item;
   }
 
-  function click(item, { expectedTarget, expectedValues }) {
+  function click(item, command) {
+    const { expectedTarget, expectedValues } = command;
     item.element.scrollIntoView?.({ block: 'center' });
     // 비교와 누르기 사이에 페이지가 값을 바꿀 틈이 없도록 바로 이어서 실행
     verifyTarget(item, expectedTarget);
+    // 읽기로 누를 수 있는 것은 링크뿐. 버튼은 무엇을 바꿀지 알 수 없어 승인받은 쓰기로만 누름
+    if (item.kind !== LINK && !isWriteCommand(command)) {
+      throw new CommandError('ELEMENT_NOT_FOUND');
+    }
     verifyBeforeSubmit(item.element, expectedValues);
     item.element.click();
   }
