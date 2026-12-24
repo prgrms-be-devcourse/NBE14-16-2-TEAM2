@@ -1,6 +1,7 @@
 package com.hedge.api.device;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -110,6 +111,36 @@ class DeviceApiTest {
                     "SELECT COUNT(*) FROM devices WHERE push_token = ?", Integer.class, token)).isEqualTo(1);
             }
         }
+    }
+
+    @Test
+    @DisplayName("알림을 해제하면 푸시 토큰만 지워지고, 다시 해제해도 성공함")
+    void removesPushToken() throws Exception {
+        UUID installId = UUID.randomUUID();
+        register(installId, "\"token-logout\"").andExpect(status().isOk());
+        Long deviceId = deviceId(1L, installId);
+
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(delete("/api/devices/{id}/push-token", deviceId)).andExpect(status().isNoContent());
+            assertThat(pushToken(deviceId)).isNull();
+        }
+        register(installId, "\"token-logout\"").andExpect(jsonPath("$.deviceId").value(deviceId));
+    }
+
+    @Test
+    @DisplayName("없는 기기와 다른 사용자의 기기는 404이고, 그 기기의 푸시 토큰은 그대로임")
+    void keepsPushTokenOfOtherUser() throws Exception {
+        jdbcTemplate.update("""
+            INSERT INTO users (id, email, password_hash, created_at, updated_at)
+            VALUES (3, 'owner@hedge.test', '!', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+            """);
+        Long otherDeviceId = deviceService.register(3L, UUID.randomUUID(), "token-owner");
+
+        for (Long deviceId : List.of(otherDeviceId, 999_999L)) {
+            mockMvc.perform(delete("/api/devices/{id}/push-token", deviceId)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("COMMON_NOT_FOUND"));
+        }
+        assertThat(pushToken(otherDeviceId)).isEqualTo("token-owner");
     }
 
     @Test

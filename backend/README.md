@@ -63,10 +63,10 @@ curl -X POST http://localhost:8080/api/dev/sample-jobs
 
 | 파트 | 폴더 | 내용 |
 | --- | --- | --- |
-| A | `agent-core`의 `com.hedge.agent`, `com.hedge.device`, `com.hedge.user`, `api`의 `com.hedge.api.auth` | 에이전트 루프, 도구 네 개의 규격, 검색, 기기, 회원가입과 로그인 |
+| A | `agent-core`의 `com.hedge.agent`, `com.hedge.device`, `com.hedge.user`, `api`의 `com.hedge.api.auth`, `com.hedge.api.settings` | 에이전트 루프, 도구 네 개의 규격, 검색, 기기, 회원가입과 로그인, 알림 설정 |
 | B | `agent-core`의 `com.hedge.task`, `com.hedge.browser`, `worker` | 작업, 승인, 폰에 보낼 명령, 큐 처리 |
 | C | `agent-core`의 `com.hedge.web` | 공개 페이지 읽기, 지켜보기 |
-| 정하는 중 | `api`의 `com.hedge.api.site`, `settings` (새로 만들기) | 사이트, 설정 API |
+| 정하는 중 | `api`의 `com.hedge.api.site` (새로 만들기) | 사이트 API |
 
 컨트롤러는 `api`의 `com.hedge.api.<기능>`에 둡니다.
 

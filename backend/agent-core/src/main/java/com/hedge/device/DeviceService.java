@@ -1,10 +1,13 @@
 package com.hedge.device;
 
+import com.hedge.common.error.BusinessException;
+import com.hedge.common.error.CommonErrorCode;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
@@ -22,6 +25,14 @@ public class DeviceService {
             // 다른 기기가 같은 푸시 토큰을 동시에 등록한 경우. 다시 하면 그 기기가 보여서 토큰을 옮겨 올 수 있음
             return transactionTemplate.execute(status -> save(userId, installId, pushToken));
         }
+    }
+
+    // 로그아웃할 때 사용. 기기는 남기고 푸시 토큰만 지움. 이미 지워졌어도 성공
+    @Transactional
+    public void removePushToken(Long userId, Long deviceId) {
+        deviceRepository.findByIdAndUserId(deviceId, userId)
+            .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND))
+            .changePushToken(null);
     }
 
     private Long save(Long userId, UUID installId, String pushToken) {
