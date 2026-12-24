@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { WebView, WebViewMessageEvent } from 'react-native-webview';
 
+import { checkCommand, type CommandPermission, type ExecutionResult } from '@/browser/check-command';
 import {
   buildPageScript,
   type CommandResult,
@@ -16,9 +17,6 @@ const SETTLE_MS = 1_000;
 const SETTLE_TIMEOUT_MS = 15_000;
 const SETTLE_CHECK_MS = 100;
 
-// 눌렀지만 사이트에 반영됐는지 모름. 이 결과를 받으면 다시 누르지 않음
-const RESULT_UNKNOWN: CommandResult = { status: 'FAILED', errorCode: 'RESULT_UNKNOWN', screen: null };
-
 type PendingCommand = {
   commandId: number;
   type: PageCommand['type'];
@@ -31,6 +29,7 @@ type PendingCommand = {
 export function usePageCommands() {
   const webViewRef = useRef<WebView<object>>(null);
   const pendingRef = useRef<PendingCommand | null>(null);
+  const isRunningRef = useRef(false); // 누르고 다시 읽는 동안에도 다음 명령을 막음
   const loadRef = useRef({ startCount: 0, isLoading: false, hasFailed: false, changedAt: 0 });
 
   // 기다리는 명령을 꺼내고 자리를 비움. 답이 두 번 와도 한 번만 처리됨
@@ -125,37 +124,68 @@ export function usePageCommands() {
   // 한 번 누르고, 화면이 멈추면 같은 commandId로 다시 읽음 (공통 계약 02의 Q2)
   // DONE은 눌렀다는 뜻일 뿐임. 신청이 됐는지는 돌려받은 screen의 글로 확인
   const clickAndRead = useCallback(
-    async (command: PageCommand): Promise<CommandResult> => {
-      loadRef.current = { ...loadRef.current, hasFailed: false };
+    async (command: PageCommand): Promise<ExecutionResult> => {
       // 제출은 새 페이지가 열려야 끝남. Android의 onLoadStart는 누른 순간이 아니라 서버가 응답한 뒤에 오므로,
       // 서버가 느리면 조용한 동안 제출 전 화면을 결과로 읽을 수 있음
       const isSubmission = command.expectedTarget !== null;
       const minStartCount = loadRef.current.startCount + (isSubmission ? 1 : 0);
-      try {
-        const clicked = await runCommand(command);
-        if (clicked.status === 'FAILED') {
-          return clicked;
-        }
-        loadRef.current = { ...loadRef.current, changedAt: Date.now() };
-        if (!(await waitUntilSettled(minStartCount))) {
-          return RESULT_UNKNOWN;
-        }
-        const read = await runCommand({
-          ...command,
-          type: 'READ',
-          isWrite: false,
-          planVersion: null,
-          screenCommandId: null,
-          elementNo: null,
-          expectedValues: null,
-          expectedTarget: null,
-        });
-        return read.status === 'DONE' && read.screen ? read : RESULT_UNKNOWN;
-      } catch {
-        return RESULT_UNKNOWN;
+
+      const clicked = await runCommand(command);
+      if (clicked.status === 'FAILED') {
+        return clicked;
       }
+      loadRef.current = { ...loadRef.current, changedAt: Date.now() };
+      if (!(await waitUntilSettled(minStartCount))) {
+        return unclearFailure(command);
+      }
+      const read = await runCommand({
+        ...command,
+        type: 'READ',
+        isWrite: false,
+        planVersion: null,
+        screenCommandId: null,
+        elementNo: null,
+        expectedValues: null,
+        expectedTarget: null,
+      });
+      // 쓰기는 이미 눌렀으므로, 읽지 못한 이유와 관계없이 반영됐는지 모름
+      if (read.status === 'FAILED' && command.isWrite) {
+        return unclearFailure(command);
+      }
+      return requireScreen(command, read);
     },
     [runCommand, waitUntilSettled],
+  );
+
+  // 명령 하나를 확인하고 실행해 서버에 보낼 결과를 만듦
+  const executeCommand = useCallback(
+    async (command: PageCommand, permission: CommandPermission): Promise<ExecutionResult> => {
+      // 앞의 명령이 끝나기 전에 부르는 것은 앱의 실수이므로 결과가 아니라 Error로 알림
+      if (isRunningRef.current) {
+        throw new Error('앞의 명령이 아직 끝나지 않았어요.');
+      }
+      const errorCode = checkCommand(command, permission, Date.now());
+      if (errorCode) {
+        return { status: 'FAILED', errorCode, screen: null };
+      }
+      // 시작하기 전의 실패라 쓰기여도 반영되지 않은 것이 확실함
+      if (!webViewRef.current || loadRef.current.hasFailed) {
+        return { status: 'FAILED', errorCode: 'PAGE_LOAD_FAILED', screen: null };
+      }
+
+      isRunningRef.current = true;
+      try {
+        return command.type === 'CLICK'
+          ? await clickAndRead(command)
+          : requireScreen(command, await runCommand(command));
+      } catch {
+        // 스크립트가 답하지 않았거나 화면이 닫힘
+        return unclearFailure(command);
+      } finally {
+        isRunningRef.current = false;
+      }
+    },
+    [clickAndRead, runCommand],
   );
 
   return {
@@ -164,9 +194,25 @@ export function usePageCommands() {
     handleLoadStart,
     handleLoadEnd,
     handleLoadError,
-    runCommand,
-    clickAndRead,
+    executeCommand,
   };
+}
+
+// 실행됐는지 알 수 없는 실패. 읽기는 다시 해도 되지만, 쓰기는 이미 반영됐을 수 있어 다시 실행하지 않음 (안건 Q11)
+function unclearFailure(command: PageCommand): ExecutionResult {
+  return {
+    status: 'FAILED',
+    errorCode: command.isWrite ? 'RESULT_UNKNOWN' : 'PAGE_LOAD_FAILED',
+    screen: null,
+  };
+}
+
+// 서버에 보내는 DONE에는 screen이 필수. 없으면 화면을 읽지 못한 것으로 처리
+function requireScreen(command: PageCommand, result: CommandResult): ExecutionResult {
+  if (result.status === 'FAILED') {
+    return result;
+  }
+  return result.screen ? { ...result, screen: result.screen } : unclearFailure(command);
 }
 
 function parseMessage(data: string): PageMessage | null {

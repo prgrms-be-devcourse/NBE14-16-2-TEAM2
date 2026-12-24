@@ -1,8 +1,8 @@
 # HEDGE V2 공통 인터페이스 계약
 
-Version: **1.1.0** · HEDGEV2-58, HEDGEV2-4 · 2026-12-24
+Version: **1.2.0** · HEDGEV2-58, HEDGEV2-4 · 2026-12-24
 
-> 1.0.0은 develop에 병합된 커밋 `1d212b1`부터, 1.1.0은 develop에 병합된 커밋부터 팀 공통 기준으로 적용한다([확인할 안건 Q1](open-questions.md)). 구현 완료를 의미하지 않으며, 아직 확인하지 않은 항목은 [남은 확인](#남은-확인)에 있다.
+> 1.0.0은 develop에 병합된 커밋 `1d212b1`부터, 1.1.0은 커밋 `e02d5d1`부터, 1.2.0은 develop에 병합된 커밋부터 팀 공통 기준으로 적용한다([확인할 안건 Q1](open-questions.md)). 구현 완료를 의미하지 않으며, 아직 확인하지 않은 항목은 [남은 확인](#남은-확인)에 있다.
 
 ## 먼저 읽을 파일
 
@@ -36,6 +36,7 @@ Version: **1.1.0** · HEDGEV2-58, HEDGEV2-4 · 2026-12-24
 
 | 버전 | 바뀐 내용 |
 |---|---|
+| 1.2.0 | [Q11, Q12](open-questions.md#q11-명령이-실패했을-때-c와-d가-답할-코드)의 결정 반영. 실행했는지 알 수 없는 실패의 코드, 화면 비교의 담당, `SCREEN_CHANGED`와 `ELEMENT_NOT_FOUND`의 구분, `expectedTarget`이 없는 제출의 처리를 정함. 필드와 오류 코드의 종류는 그대로임 |
 | 1.1.0 | [확인할 안건](open-questions.md)의 결정 반영. `screen.items`, INPUT의 `label`, 오류 코드 `COMMAND_EXPIRED` 추가. CLICK 결과와 검사 분담, `contextLabel`과 화면 글의 형식, HANDOFF로 바꾸는 조건을 정함 |
 | 1.0.0 | 첫 계약 |
 

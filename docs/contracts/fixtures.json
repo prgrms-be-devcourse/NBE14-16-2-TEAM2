@@ -1,6 +1,6 @@
 {
   "meta": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "baselineCommit": "fc9773c255cdb14440e6a1ce82f9b835e6cc2936",
     "agentPr7Head": "2564eee620a1b75f963d80fa655c98a58e3e875b",
     "scenario": "가상의 로컬 연습용 신청서; 실제 외부 쓰기 금지",
@@ -534,6 +534,11 @@
       "errorCode": "RESULT_UNKNOWN",
       "screen": null
     },
+    "pageLoadFailed": {
+      "status": "FAILED",
+      "errorCode": "PAGE_LOAD_FAILED",
+      "screen": null
+    },
     "notApproved": {
       "status": "FAILED",
       "errorCode": "NOT_APPROVED",
@@ -611,6 +616,24 @@
       "case": "READ_FAILED_AFTER_CLICK",
       "commandId": 505,
       "expected": "RESULT_UNKNOWN; no second click"
+    },
+    {
+      "case": "READ_WITHOUT_ANSWER",
+      "commandId": 502,
+      "expected": "PAGE_LOAD_FAILED"
+    },
+    {
+      "case": "WRITE_WITHOUT_ANSWER",
+      "commandId": 503,
+      "expected": "RESULT_UNKNOWN; read only"
+    },
+    {
+      "case": "SUBMIT_WITHOUT_TARGET",
+      "commandId": 505,
+      "patch": {
+        "expectedTarget": null
+      },
+      "expected": "B does not send; C answers SCREEN_CHANGED without click"
     },
     {
       "case": "SUBMIT_TARGET_MISSING",

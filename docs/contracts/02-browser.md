@@ -17,7 +17,7 @@ HTTP 형식은 기존 Notion claim/result를 유지한다. 아래 추가 필드�
 | CLICK | screenCommandId, elementNo; 제출 시 expectedValues, expectedTarget | 확실한 단순 링크 이동 이외 쓰기 |
 | INPUT | screenCommandId, elementNo, label, value | 쓰기 |
 
-공통 키: commandId, taskId, commandNo, type, isWrite, planVersion, siteOrigin, url, screenCommandId, elementNo, label, value, direction, expectedValues, expiresAt. 불필요한 값은 null. `label`은 INPUT만 필수이고 나머지 null이며, B가 승인된 항목 이름을 넣는다. 확장 `expectedTarget`은 제출 CLICK만 필수이고 나머지 null. 읽기 명령은 planVersion=null. 쓰기는 반드시 isWrite=true와 승인된 최신 planVersion. 서버는 애매하면 쓰기로 판단한다. D/C는 origin, 실행 가능 여부, 기한 및 위험 행동을 독립 검증하고 불확실하면 수행하지 않는다.
+공통 키: commandId, taskId, commandNo, type, isWrite, planVersion, siteOrigin, url, screenCommandId, elementNo, label, value, direction, expectedValues, expiresAt. 불필요한 값은 null. `label`은 INPUT만 필수이고 나머지 null이며, B가 승인된 항목 이름을 넣는다. 확장 `expectedTarget`은 제출 CLICK만 필수이고 나머지 null. B는 승인할 때 저장한 값을 넣고, 값이 없는 제출 CLICK은 보내지 않는다. GET으로 보내는 폼도 같다(Q12). 읽기 명령은 planVersion=null. 쓰기는 반드시 isWrite=true와 승인된 최신 planVersion. 서버는 애매하면 쓰기로 판단한다. D/C는 origin, 실행 가능 여부, 기한 및 위험 행동을 독립 검증하고 불확실하면 수행하지 않는다.
 
 ## 화면과 대상의 연결 (D06)
 
@@ -49,9 +49,9 @@ D는 `items`와 `submissionTargets`를 바꾸지 않고 B에 전달한다.
 
 ### 화면 비교와 승인값
 
-C/D는 screenCommandId별 번호/종류/label·URL·제출 대상 mapping을 가리키는 snapshot을 보존한다. 명령 실행 직전 최신 snapshot과 현재 DOM 비교, 주소·항목·대상 변화는 SCREEN_CHANGED. 승인 당시 baseline과 현재 번호·종류·이름·대상도 B에서 검증; 값만 바뀐 것은 구조 변화로 보지 않는다. 입력별 반환 화면 결과를 받아 다음 번호를 재매핑하되 원래 승인 의미가 달라지면 중단한다. snapshot 기록 없음 또는 앱 재설치 후 실행 금지.
+화면 비교는 C만 한다(Q11). C는 마지막으로 읽은 화면의 screenCommandId, 번호/종류/label, URL, 제출 대상을 페이지 안에 기억하고, 명령 실행 직전에 현재 DOM과 비교한다. 주소·항목·대상이 바뀌었으면 SCREEN_CHANGED. 페이지가 새로 열려 기억이 사라졌을 때도 같다. D는 화면을 따로 보존하거나 비교하지 않고 C의 코드를 그대로 B에 보낸다. 승인 당시 baseline과 현재 번호·종류·이름·대상도 B에서 검증; 값만 바뀐 것은 구조 변화로 보지 않는다. 입력별 반환 화면 결과를 받아 다음 번호를 재매핑하되 원래 승인 의미가 달라지면 중단한다. snapshot 기록 없음 또는 앱 재설치 후 실행 금지.
 
-B는 `planned_actions.input_values`의 승인값만 claim에 조립하고 payload에는 planVersion·번호/label·snapshot 참조만 보존한다. 제출 직전 C는 expectedValues[{elementNo,label,value}] 전체와 실제 화면의 값·기본 선택값·미승인 항목을 비교한다. 불일치면 VALUE_MISMATCH, 클릭하지 않는다. 빈 expectedValues는 사용자에게 값 없는 쓰기임을 명시하여 승인한 경우만 허용. 변경된 대상/구조/값은 기존 승인 폐기 후 재읽기·새 planVersion·재승인. 숨겨진 토큰이나 비밀번호는 저장하지 않는다.
+B는 `planned_actions.input_values`의 승인값만 claim에 조립하고 payload에는 planVersion·번호/label·snapshot 참조만 보존한다. 제출 직전 C는 expectedValues[{elementNo,label,value}] 전체와 실제 화면의 값·기본 선택값·미승인 항목을 비교한다. 불일치면 VALUE_MISMATCH, 클릭하지 않는다. 누를 항목이 제출 버튼인데 `expectedTarget`이 없거나, `expectedTarget`이 있는데 제출 버튼이 아니거나 현재 제출 대상과 다르거나 확인할 수 없으면 C는 누르지 않고 SCREEN_CHANGED로 답한다(Q12). 빈 expectedValues는 사용자에게 값 없는 쓰기임을 명시하여 승인한 경우만 허용. 변경된 대상/구조/값은 기존 승인 폐기 후 재읽기·새 planVersion·재승인. 숨겨진 토큰이나 비밀번호는 저장하지 않는다.
 
 ## C-D 호출과 결과
 
@@ -76,14 +76,24 @@ C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResul
 
 | errorCode | 책임/동작 |
 |---|---|
-| ELEMENT_NOT_FOUND | C: 클릭 없이 재읽기 |
-| SCREEN_CHANGED | C/D: 주소·구조·대상 다름, 새 승인 필요 |
+| ELEMENT_NOT_FOUND | C: 화면은 그대로인데 명령의 번호가 없거나 종류가 맞지 않음. 클릭 없이 재읽기 |
+| SCREEN_CHANGED | C: 읽은 뒤 주소·항목(번호·종류·이름)·제출 대상 중 하나라도 바뀜(항목이 사라진 것 포함). 값만 바뀐 것은 제외. 다시 읽기. 쓰기면 새 승인 필요 |
 | VALUE_MISMATCH | C: 제출하지 않음, 새 승인 필요 |
 | SITE_NOT_ALLOWED | B/D/C: 허용 origin 아님. 화면 데이터 전송 금지 |
 | NOT_APPROVED | B/D: 승인 없거나 최신 버전 아님 |
 | COMMAND_EXPIRED | D: 기한이 지나 실행하지 않음. screen=null. 이미 시작한 쓰기에는 쓰지 않고 RESULT_UNKNOWN으로 답함 |
-| PAGE_LOAD_FAILED | C/D: 명령 시작 전 확실한 실패. 쓰기 시작 후 불명확하면 RESULT_UNKNOWN |
-| RESULT_UNKNOWN | D/B: 반영 여부를 모름. 읽기·사용자 확인만 허용 |
+| PAGE_LOAD_FAILED | C/D: 페이지를 열거나 읽지 못함. 쓰기는 명령을 시작하기 전의 확실한 실패에만 씀 |
+| RESULT_UNKNOWN | C/D/B: 쓰기가 반영됐는지 모름. 읽기·사용자 확인만 허용 |
+
+**실행했는지 알 수 없는 실패(Q11).** C와 D는 서버가 보낸 명령의 `isWrite`로 나눈다.
+
+| 상황 | 판단 | 읽기 명령 | 쓰기 명령 |
+|---|---|---|---|
+| 페이지를 열지 못함 | D | PAGE_LOAD_FAILED | 명령을 시작하기 전이면 PAGE_LOAD_FAILED, 시작한 뒤면 RESULT_UNKNOWN |
+| 스크립트가 10초 안에 답하지 않음 | D | PAGE_LOAD_FAILED | RESULT_UNKNOWN |
+| 스크립트에서 예상하지 못한 오류가 남 | C | PAGE_LOAD_FAILED | RESULT_UNKNOWN |
+| 누른 뒤 15초 안에 화면이 멈추지 않음(제출은 새 페이지가 열리지 않은 경우 포함) | D | PAGE_LOAD_FAILED | RESULT_UNKNOWN |
+| 누른 뒤 이어서 실행한 READ가 실패함 | D | C가 답한 코드 그대로 | RESULT_UNKNOWN |
 
 RESULT의 DONE은 명령 수행 성공이지 task 완료가 아니다.
 
