@@ -11,3 +11,8 @@ dependencies {
     testImplementation 'org.testcontainers:testcontainers-mysql'
     testImplementation 'org.awaitility:awaitility'
 }
+
+// bootRun은 개발용 실행이라 api와 같은 local 프로필. 연습용 사이트를 api와 워커가 똑같이 판단해야 함
+tasks.named('bootRun') {
+    systemProperty 'spring.profiles.active', 'local'
+}
