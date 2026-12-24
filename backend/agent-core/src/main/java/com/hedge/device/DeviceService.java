@@ -3,18 +3,28 @@ package com.hedge.device;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 @RequiredArgsConstructor
 public class DeviceService {
 
     private final DeviceRepository deviceRepository;
+    private final TransactionTemplate transactionTemplate;
 
-    // 같은 사용자가 같은 installId로 다시 등록하면 푸시 토큰만 바뀌고 ID는 그대로
-    @Transactional
+    // 같은 사용자가 같은 installId로 다시 등록하면 푸시 토큰만 바뀌고 ID는 그대로. pushToken이 null이면 저장된 토큰을 지움
     public Long register(Long userId, UUID installId, String pushToken) {
+        try {
+            return transactionTemplate.execute(status -> save(userId, installId, pushToken));
+        } catch (DataIntegrityViolationException e) {
+            // 다른 기기가 같은 푸시 토큰을 동시에 등록한 경우. 다시 하면 그 기기가 보여서 토큰을 옮겨 올 수 있음
+            return transactionTemplate.execute(status -> save(userId, installId, pushToken));
+        }
+    }
+
+    private Long save(Long userId, UUID installId, String pushToken) {
         // 조회보다 먼저 실행. 조회를 먼저 하면 동시에 들어온 다른 등록이 만든 행을 볼 수 없음
         deviceRepository.insertIfAbsent(userId, installId.toString(), Instant.now());
         Device device = deviceRepository.findByUserIdAndInstallId(userId, installId.toString()).orElseThrow();

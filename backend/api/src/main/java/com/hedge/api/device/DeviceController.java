@@ -17,7 +17,7 @@ public class DeviceController {
 
     private final DeviceService deviceService;
 
-    // 앱이 로그인한 직후와 푸시 토큰이 바뀌었을 때 호출
+    // 앱이 로그인한 직후와 푸시 토큰이 바뀌었을 때 호출. pushToken은 항상 현재 값을 보냄. 생략하거나 null이면 지워짐
     @PutMapping("/api/devices")
     public DeviceResponse register(
         @AuthenticationPrincipal Long userId, @Valid @RequestBody DeviceRequest request

@@ -97,6 +97,22 @@ class DeviceApiTest {
     }
 
     @Test
+    @DisplayName("서로 다른 기기가 같은 푸시 토큰을 동시에 등록해도 모두 성공하고 토큰은 한 기기에만 남음")
+    void sharesPushTokenConcurrently() throws Exception {
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            for (int i = 0; i < 20; i++) {
+                String token = "token-race-" + i;
+                Callable<Long> register = () -> deviceService.register(1L, UUID.randomUUID(), token);
+                for (Future<Long> result : executor.invokeAll(List.of(register, register))) {
+                    assertThat(result.get()).isNotNull();
+                }
+                assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM devices WHERE push_token = ?", Integer.class, token)).isEqualTo(1);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("installId가 UUID가 아니거나 없고, 푸시 토큰이 비었거나 길면 공통 형식의 400")
     void rejectsInvalidInput() throws Exception {
         String tooLong = "가".repeat(256);
