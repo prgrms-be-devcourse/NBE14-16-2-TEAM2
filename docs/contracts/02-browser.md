@@ -15,15 +15,39 @@ HTTP 형식은 기존 Notion claim/result를 유지한다. 아래 추가 필드�
 | READ | 현재 화면 | 읽기 |
 | SCROLL | direction UP/DOWN | 단순 화면 이동만 읽기 |
 | CLICK | screenCommandId, elementNo; 제출 시 expectedValues, expectedTarget | 확실한 단순 링크 이동 이외 쓰기 |
-| INPUT | screenCommandId, elementNo, value | 쓰기 |
+| INPUT | screenCommandId, elementNo, label, value | 쓰기 |
 
-공통 키: commandId, taskId, commandNo, type, isWrite, planVersion, siteOrigin, url, screenCommandId, elementNo, value, direction, expectedValues, expiresAt. 불필요한 값은 null. 확장 `expectedTarget`은 제출 CLICK만 필수이고 나머지 null. 읽기 명령은 planVersion=null. 쓰기는 반드시 isWrite=true와 승인된 최신 planVersion. 서버는 애매하면 쓰기로 판단한다. D/C는 origin, 실행 가능 여부, 기한 및 위험 행동을 독립 검증하고 불확실하면 수행하지 않는다.
+공통 키: commandId, taskId, commandNo, type, isWrite, planVersion, siteOrigin, url, screenCommandId, elementNo, label, value, direction, expectedValues, expiresAt. 불필요한 값은 null. `label`은 INPUT만 필수이고 나머지 null이며, B가 승인된 항목 이름을 넣는다. 확장 `expectedTarget`은 제출 CLICK만 필수이고 나머지 null. 읽기 명령은 planVersion=null. 쓰기는 반드시 isWrite=true와 승인된 최신 planVersion. 서버는 애매하면 쓰기로 판단한다. D/C는 origin, 실행 가능 여부, 기한 및 위험 행동을 독립 검증하고 불확실하면 수행하지 않는다.
 
 ## 화면과 대상의 연결 (D06)
 
-기존 Notion screen: url(최대 2048), title(최대 200 또는 null), text(최대 20000 또는 금지 origin null), truncated, hasPasswordField. DONE에는 screen 필수, errorCode=null. FAILED는 기존 오류 코드 필수, 안전한 화면을 확보할 수 없으면 screen=null. 금지 origin은 민감한 경로/query 제거 후 URL 외에는 반환하지 않는다.
+기존 Notion screen: url(최대 2048), title(최대 200 또는 null), text(최대 20000 또는 금지 origin null), truncated, hasPasswordField. B에 보내는 DONE에는 screen 필수, errorCode=null. FAILED는 기존 오류 코드 필수, 안전한 화면을 확보할 수 없으면 screen=null. 금지 origin은 민감한 경로/query 제거 후 URL 외에는 반환하지 않는다.
 
 추가 필드 `screen.submissionTargets`는 배열(없으면 []), 원소 `{elementNo, actionUrl, method, contextLabel}`. C는 승인 대상인 폼 전송 주소/방식/화면에 표시된 대상(제목·수신자 등)을 안전하게 추출한다. B는 이를 immutable 승인 snapshot에 연결한다. D는 PLAN 카드 target을 별도 보여 준다. `claim.expectedTarget: {actionUrl,method,contextLabel}`은 제출 CLICK에만 포함. 임의 JS submit, 폼 외 위험 버튼, 민감 URL 또는 모호한 제출 대상을 검증할 수 없으면 HANDOFF로 전환하고 자동 쓰기 금지(MVP 연습용 폼부터).
+
+`contextLabel`은 다음 순서로 처음 나오는 것을 쓴다(Q5).
+
+1. 폼의 이름(`aria-label`)
+2. 폼 바로 앞의 제목
+
+둘 다 없으면 페이지 제목으로 대신하지 않고 `submissionTargets`에서 뺀다. 이런 제출은 [03](03-task-approval.md#승인-스냅샷카드)에 따라 HANDOFF로 넘어간다. 받는 사람처럼 입력 칸에 적는 대상은 `expectedValues`로 확인하므로 `contextLabel`에 넣지 않는다.
+
+추가 필드 `screen.items`는 배열(없으면 []), 원소 `{elementNo, kind, label}`(Q6). 화면 글에 번호가 적힌 항목을 번호 순서대로 담고, `kind`와 `label`은 화면 글과 같은 글자를 쓴다. `kind`는 `링크`, `버튼`, `입력칸`, `선택` 중 하나다. B는 화면 글을 해석하지 않고 이 목록으로 번호·종류·이름을 비교한다. C는 INPUT 직전에 명령의 `label`과 현재 항목의 이름을 비교하고, 다르면 입력하지 않고 SCREEN_CHANGED로 답한다.
+
+D는 `items`와 `submissionTargets`를 바꾸지 않고 B에 전달한다.
+
+### 화면 글의 형식 (Q4)
+
+| 항목 | 예 |
+|---|---|
+| 입력칸 | `[1] 이름 입력칸: 비어 있음` |
+| 고르지 않은 선택 칸 | `[2] 참석 날짜 선택: 비어 있음 (고를 수 있는 값: 1월 10일 \| 1월 11일)` |
+| 체크박스 | `[3] 개인정보 수집 동의 선택: 선택 안 함 (고를 수 있는 값: 선택함 \| 선택 안 함)` |
+| 제출 버튼 | `[4] 신청하기 버튼 (제출 대상: 백엔드 모임 신청)` |
+
+`선택 안 함`은 체크박스의 값으로만 쓴다. 제출 대상에는 `contextLabel`과 같은 글을 적는다.
+
+### 화면 비교와 승인값
 
 C/D는 screenCommandId별 번호/종류/label·URL·제출 대상 mapping을 가리키는 snapshot을 보존한다. 명령 실행 직전 최신 snapshot과 현재 DOM 비교, 주소·항목·대상 변화는 SCREEN_CHANGED. 승인 당시 baseline과 현재 번호·종류·이름·대상도 B에서 검증; 값만 바뀐 것은 구조 변화로 보지 않는다. 입력별 반환 화면 결과를 받아 다음 번호를 재매핑하되 원래 승인 의미가 달라지면 중단한다. snapshot 기록 없음 또는 앱 재설치 후 실행 금지.
 
@@ -31,7 +55,24 @@ B는 `planned_actions.input_values`의 승인값만 claim에 조립하고 payloa
 
 ## C-D 호출과 결과
 
-C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResult>`로 통일한다(실제 WebView bridge는 D가 구현). D는 HTTP command를 C에게 전달하고, WebView 요청 correlation은 commandId로 한다. HTTP 결과 body에는 commandId를 추가하지 않고 URL path로 보냄. C는 read/click 분리; 페이지 이동·AJAX 이후 D가 C를 다시 호출해 화면을 안정적으로 읽는다. 수집한 screen은 B로 보내고 A의 Page에는 기존 필드만 전달한다.
+C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResult>`로 통일한다(실제 WebView bridge는 D가 구현). D는 HTTP command를 C에게 전달하고, WebView 요청 correlation은 commandId로 한다. HTTP 결과 body에는 commandId를 추가하지 않고 URL path로 보냄. 수집한 screen은 B로 보내고 A의 Page에는 기존 필드만 전달한다.
+
+**CLICK 결과(Q2).** 누르면 페이지가 넘어가며 스크립트가 사라질 수 있어 누르기와 읽기를 나눈다.
+
+1. C는 누른 뒤 D에게 `status=DONE, screen=null`로 답한다. `screen=null`인 DONE은 C와 D 사이에서만 쓴다.
+2. D는 화면이 멈춘 뒤 같은 `commandId`로 C에 READ를 실행해 화면을 채운다. B에는 `screen`이 있는 결과 하나만 보낸다.
+3. 쓰기 CLICK 뒤에 화면을 읽지 못해 반영됐는지 알 수 없으면 D는 RESULT_UNKNOWN으로 답하고 다시 누르지 않는다.
+
+화면이 멈췄다고 볼 기준과 최대 대기 시간은 D가 구현하면서 정해 공유한다.
+
+**실행 전 검사(Q2).**
+
+| 검사 | B (명령 전달 전) | D (C를 부르기 전) | C (실행 직전) |
+|---|---|---|---|
+| 승인 여부(planVersion) | 확인 | 확인 | - |
+| 기한(expiresAt) | 확인 | 확인 | - |
+| 사이트(siteOrigin) | 확인 | 확인 | 확인 |
+| 항목·값·제출 대상 | 확인 | - | 확인 |
 
 | errorCode | 책임/동작 |
 |---|---|
@@ -40,6 +81,7 @@ C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResul
 | VALUE_MISMATCH | C: 제출하지 않음, 새 승인 필요 |
 | SITE_NOT_ALLOWED | B/D/C: 허용 origin 아님. 화면 데이터 전송 금지 |
 | NOT_APPROVED | B/D: 승인 없거나 최신 버전 아님 |
+| COMMAND_EXPIRED | D: 기한이 지나 실행하지 않음. screen=null. 이미 시작한 쓰기에는 쓰지 않고 RESULT_UNKNOWN으로 답함 |
 | PAGE_LOAD_FAILED | C/D: 명령 시작 전 확실한 실패. 쓰기 시작 후 불명확하면 RESULT_UNKNOWN |
 | RESULT_UNKNOWN | D/B: 반영 여부를 모름. 읽기·사용자 확인만 허용 |
 
@@ -55,4 +97,4 @@ RESULT의 DONE은 명령 수행 성공이지 task 완료가 아니다.
 - 취소/사이트 권한 철회 후 신규 쓰기 발행/실행 금지. D는 확인 가능한 최신 상태·권한을 실행 직전에 확인. 이미 claim되어 외부 전송이 진행된 작업은 되돌릴 수 없으므로 결과 불명임을 표시. 철회된 사이트는 읽기 확인도 금지.
 - 실제 외부 시스템에 정확히 한 번 반영됨을 완벽히 보장할 수 없으므로 미확인 쓰기를 재시도하지 않는 쪽으로 실패 안전성을 우선한다.
 
-C/D 연습 사이트: API와 다른 로컬 포트, URL/포트 설정값 관리. Android emulator는 10.0.2.2 등 실제 환경 주소를 사용, 운영에서 HTTP 허용 확대 금지. 실제 계정/결제/실사이트 쓰기로 시험하지 않는다.
+C/D 연습 사이트: API와 다른 로컬 포트, URL/포트 설정값 관리. B는 `local` 프로필에서만 설정값의 주소를 시작할 때 `site_permissions`에 넣는다(Q3, HEDGEV2-21). 앱과 서버는 프로토콜·호스트·포트까지 같은 주소를 쓰고, 정확히 같은 주소만 허용한다. 운영 환경에는 넣지 않는다. Android emulator는 10.0.2.2 등 실제 환경 주소를 사용, 운영에서 HTTP 허용 확대 금지. 실제 계정/결제/실사이트 쓰기로 시험하지 않는다.

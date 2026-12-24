@@ -22,7 +22,7 @@
 | Q9 | 연습용 페이지 배포 | C | A, B, D | 01/03 | 담당 미정 | HTTPS로 배포하는 것만 합의. 담당과 방식은 정해야 함 |
 | Q10 | 이름이 같은 칸이 있는 폼 | A, C | B, D | 12/29 | 결정 | 당분간 `HANDOFF`로 넘김. 키는 12/29 뒤에 A가 제안 |
 
-A, B, D의 답은 모두 [PR #9](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/9)에 있습니다. `결정`은 파트가 합의했다는 뜻이며, 계약 문서·예제·노션에는 아직 반영하지 않았습니다.
+A, B, D의 답은 모두 [PR #9](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/9)에 있습니다. `결정`한 안건 중 계약과 관련된 내용은 계약 1.1.0의 문서와 예제에 반영했습니다. **노션 명세에는 아직 반영하지 않았습니다.**
 
 Q6과 Q10은 [PR #7의 리뷰](https://github.com/prgrms-be-devcourse/NBE14-16-2-TEAM2/pull/7)에서 계약 변경으로 논의하기로 한 내용입니다.
 

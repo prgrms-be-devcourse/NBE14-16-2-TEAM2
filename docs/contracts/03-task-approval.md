@@ -28,6 +28,7 @@ B가 상태/승인/DB/queue 원본을 소유. A는 ask로 의도와 결과를 �
 | PLANNING/EXECUTING | QUESTION/SITE_PERMISSION/HANDOFF | AWAITING_INPUT |
 | AWAITING_INPUT | 유효한 답/계속 | PLANNING (기존 쓰기 권한 자동 재사용 금지) |
 | PLANNING | PLAN 저장 | AWAITING_APPROVAL |
+| PLANNING | 제출 대상을 확인할 수 없는 PLAN(HANDOFF로 바꿔 저장) | AWAITING_INPUT |
 | AWAITING_APPROVAL | 최신 계획 승인 | APPROVED |
 | AWAITING_APPROVAL | 거절 | REJECTED |
 | APPROVED | worker 검증 후 실행 | EXECUTING |
@@ -62,6 +63,7 @@ D는 activeTasks 및 pendingMessageId/version으로 지난 버튼을 끄고, 409
 D는 fields 순서대로 그린다. 모르는 type에는 content만. SITE_PERMISSION은 화면 글이 서버·AI 모델 공급자에 전달된다는 안내를 항상 표시. 비밀번호/쿠키/인증 토큰은 전송 금지.
 
 D06 확장: PLAN payload에는 명확한 제출 대상 `target` 문자열을 서버가 제공, D는 title과 구분해 승인 전 표시한다. `fields`에는 실제 제출 값만; 대상 설명을 입력 값으로 혼입하지 않는다. A AskCall.target과 C 실제 대상 검증 결과를 연결. 승인 시 사용자에게 표시된 정확한 대상과 값의 불변 스냅샷을 보존한다.
+PLAN을 저장할 때 `submitNo`가 최신 화면의 `submissionTargets`에 없으면 B는 PLAN 대신 HANDOFF를 저장한다(Q7). 실행할 수 없는 일을 사용자가 승인하지 않게 하려는 것이다. 이때 HANDOFF의 `reason`은 기존 값 `BLOCKED`를 쓴다. 입력할 칸의 이름이 같거나 없어 HANDOFF로 넘길 때도 같다(Q10).
 B는 승인 당시의 구조/target(actionUrl,method,contextLabel) 및 PLAN reference를 `task_messages.payload`의 내부 immutable metadata에 저장하고 HTTP DTO에는 공개 카드 필드만 투영한다. taskId+planVersion의 단일 PLAN을 원자적으로 보장. 결과 화면은 작업 종료 후 삭제. 기존 테이블로 입증하지 못하면 별도 migration을 팀과 조정(기존 V1/V2 수정 금지).
 
 ## 멱등성 (D05)
