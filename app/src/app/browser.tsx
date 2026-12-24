@@ -3,8 +3,9 @@ import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-import type { Command, CommandResult } from '@/browser/page-script';
-import { createTestCommand } from '@/browser/test-command';
+import type { ExecutionResult } from '@/browser/check-command';
+import type { Command, PageCommand } from '@/browser/page-script';
+import { createCheckCases, createTestCommand, createTestPermission } from '@/browser/test-command';
 import { usePageCommands } from '@/browser/use-page-commands';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -33,13 +34,40 @@ export default function BrowserScreen() {
     handleLoadStart,
     handleLoadEnd,
     handleLoadError,
-    runCommand,
-    clickAndRead,
+    executeCommand,
   } = usePageCommands();
   const [isBusy, setIsBusy] = useState(false);
   const hasClickedRef = useRef(false); // 신청하기를 눌렀는지. 두 번 신청하지 않도록 기억
   const [message, setMessage] = useState('버튼을 누르면 화면을 읽어요.');
   const [screenText, setScreenText] = useState<string | null>(null);
+
+  function execute(url: string, command: PageCommand) {
+    return executeCommand(command, createTestPermission(url));
+  }
+
+  // 가짜 명령으로 실행 전 확인을 시험하고, 예상한 결과와 같은지 표시
+  async function testChecks() {
+    if (!pageUrl) {
+      return;
+    }
+    setIsBusy(true);
+    setMessage('실행 전 확인을 시험하는 중...');
+    try {
+      const lines: string[] = [];
+      for (const { name, command, expected } of createCheckCases(pageUrl)) {
+        const result = await execute(pageUrl, command);
+        const actual = result.errorCode ?? result.status;
+        lines.push(
+          actual === expected ? `✅ ${name}: ${actual}` : `❌ ${name}: ${actual} (예상: ${expected})`,
+        );
+      }
+      setMessage(lines.join('\n'));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '알 수 없는 오류가 발생했어요.');
+    } finally {
+      setIsBusy(false);
+    }
+  }
 
   async function readScreen() {
     if (!pageUrl) {
@@ -48,11 +76,10 @@ export default function BrowserScreen() {
     setMessage('읽는 중...');
     try {
       const command = createTestCommand(pageUrl, { type: 'READ' });
-      const result = await runCommand(command);
-      setMessage(result.status); // 성공은 'DONE', 실패는 'FAILED'
+      const result = await execute(pageUrl, command);
+      setMessage(result.errorCode ?? result.status); // 성공은 'DONE', 실패는 실패 코드
       setScreenText(result.screen?.text ?? null); // 글이 있으면 저장, 없으면 null
     } catch (error) {
-      // 페이지가 10초 안에 답하지 않으면 여기로 옴
       setMessage(error instanceof Error ? error.message : '알 수 없는 오류가 발생했어요.');
     }
   }
@@ -71,7 +98,7 @@ export default function BrowserScreen() {
     setMessage('신청서를 읽는 중...');
     try {
       const readCommand = createTestCommand(pageUrl, { type: 'READ' });
-      let screen = getScreen(await runCommand(readCommand));
+      let screen = getScreen(await execute(pageUrl, readCommand));
       let screenCommandId = readCommand.commandId; // 마지막으로 읽은 화면의 번호
 
       for (const field of FORM_VALUES) {
@@ -84,7 +111,7 @@ export default function BrowserScreen() {
           value: field.value,
           screenCommandId,
         });
-        const result = await runCommand(command);
+        const result = await execute(pageUrl, command);
 
         // 입력에 실패하면 getScreen에서 오류가 나므로 제출까지 가지 않음
         screen = getScreen(result);
@@ -100,7 +127,8 @@ export default function BrowserScreen() {
 
       setMessage('신청하기를 누르고 새 페이지를 기다리는 중...');
       hasClickedRef.current = true;
-      const submitted = await clickAndRead(
+      const submitted = await execute(
+        pageUrl,
         createTestCommand(pageUrl, {
           type: 'CLICK',
           elementNo,
@@ -146,6 +174,13 @@ export default function BrowserScreen() {
           style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
           <ThemedText>{isBusy ? '진행하는 중...' : '입력하고 제출하기'}</ThemedText>
         </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={isBusy}
+          onPress={testChecks}
+          style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
+          <ThemedText>실행 전 확인 시험</ThemedText>
+        </Pressable>
         <ThemedText type="small">{message}</ThemedText>
       </ThemedView>
 
@@ -171,9 +206,9 @@ export default function BrowserScreen() {
 }
 
 // 성공한 결과에서 화면을 꺼냄. 실패했으면 오류를 내서 다음 단계로 가지 않게 함
-function getScreen(result: CommandResult) {
-  if (result.status === 'FAILED' || !result.screen) {
-    throw new Error(`화면을 다루지 못해서 멈췄어요. (${result.errorCode ?? '화면 없음'})`);
+function getScreen(result: ExecutionResult) {
+  if (result.status === 'FAILED') {
+    throw new Error(`화면을 다루지 못해서 멈췄어요. (${result.errorCode})`);
   }
   return result.screen;
 }
