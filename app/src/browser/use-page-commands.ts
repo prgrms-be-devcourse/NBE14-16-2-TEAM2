@@ -11,6 +11,7 @@ import {
 const RESULT_TIMEOUT_MS = 10_000;
 
 // 누른 뒤 화면이 멈췄다고 보는 기준: 페이지를 여는 중이 아니고, 마지막 변화부터 1초가 지남
+// 제출은 새 페이지가 열리기 시작한 것도 확인. 제한 시간은 누른 뒤부터 멈출 때까지 전체에 적용
 const SETTLE_MS = 1_000;
 const SETTLE_TIMEOUT_MS = 15_000;
 const SETTLE_CHECK_MS = 100;
@@ -30,7 +31,7 @@ type PendingCommand = {
 export function usePageCommands() {
   const webViewRef = useRef<WebView<object>>(null);
   const pendingRef = useRef<PendingCommand | null>(null);
-  const loadRef = useRef({ isLoading: false, hasFailed: false, changedAt: 0 });
+  const loadRef = useRef({ startCount: 0, isLoading: false, hasFailed: false, changedAt: 0 });
 
   // 기다리는 명령을 꺼내고 자리를 비움. 답이 두 번 와도 한 번만 처리됨
   const takePending = useCallback(() => {
@@ -83,7 +84,12 @@ export function usePageCommands() {
   );
 
   const handleLoadStart = useCallback(() => {
-    loadRef.current = { isLoading: true, hasFailed: false, changedAt: Date.now() };
+    loadRef.current = {
+      startCount: loadRef.current.startCount + 1,
+      isLoading: true,
+      hasFailed: false,
+      changedAt: Date.now(),
+    };
     // 답이 오기 전에 페이지가 넘어가면 스크립트가 사라져 답을 받을 수 없음. 눌린 것으로 보고 이어서 읽음
     if (pendingRef.current?.type === 'CLICK') {
       takePending()?.resolve({ status: 'DONE', errorCode: null, screen: null });
@@ -95,18 +101,20 @@ export function usePageCommands() {
   }, []);
 
   const handleLoadError = useCallback(() => {
-    loadRef.current = { isLoading: false, hasFailed: true, changedAt: Date.now() };
+    loadRef.current = { ...loadRef.current, isLoading: false, hasFailed: true, changedAt: Date.now() };
   }, []);
 
   // 화면이 멈출 때까지 기다림. 제한 시간을 넘기거나 페이지를 열지 못하면 false
-  const waitUntilSettled = useCallback(async () => {
+  // minStartCount: 페이지를 열기 시작한 횟수가 이 값이 될 때까지는 멈춘 것으로 보지 않음
+  const waitUntilSettled = useCallback(async (minStartCount: number) => {
     const deadline = Date.now() + SETTLE_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const { isLoading, hasFailed, changedAt } = loadRef.current;
+      const { startCount, isLoading, hasFailed, changedAt } = loadRef.current;
       if (hasFailed) {
         return false;
       }
-      if (!isLoading && Date.now() - changedAt >= SETTLE_MS) {
+      const hasOpened = startCount >= minStartCount;
+      if (hasOpened && !isLoading && Date.now() - changedAt >= SETTLE_MS) {
         return true;
       }
       await new Promise((resolve) => setTimeout(resolve, SETTLE_CHECK_MS));
@@ -119,13 +127,17 @@ export function usePageCommands() {
   const clickAndRead = useCallback(
     async (command: PageCommand): Promise<CommandResult> => {
       loadRef.current = { ...loadRef.current, hasFailed: false };
+      // 제출은 새 페이지가 열려야 끝남. Android의 onLoadStart는 누른 순간이 아니라 서버가 응답한 뒤에 오므로,
+      // 서버가 느리면 조용한 동안 제출 전 화면을 결과로 읽을 수 있음
+      const isSubmission = command.expectedTarget !== null;
+      const minStartCount = loadRef.current.startCount + (isSubmission ? 1 : 0);
       try {
         const clicked = await runCommand(command);
         if (clicked.status === 'FAILED') {
           return clicked;
         }
         loadRef.current = { ...loadRef.current, changedAt: Date.now() };
-        if (!(await waitUntilSettled())) {
+        if (!(await waitUntilSettled(minStartCount))) {
           return RESULT_UNKNOWN;
         }
         const read = await runCommand({
@@ -138,7 +150,7 @@ export function usePageCommands() {
           expectedValues: null,
           expectedTarget: null,
         });
-        return read.status === 'DONE' ? read : RESULT_UNKNOWN;
+        return read.status === 'DONE' && read.screen ? read : RESULT_UNKNOWN;
       } catch {
         return RESULT_UNKNOWN;
       }
