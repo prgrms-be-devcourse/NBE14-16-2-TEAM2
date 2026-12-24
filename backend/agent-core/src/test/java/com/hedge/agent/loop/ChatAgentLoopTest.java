@@ -130,6 +130,23 @@ class ChatAgentLoopTest {
     }
 
     @Test
+    @DisplayName("읽기 명령의 기한만 지났으면 승인을 그대로 두고 다시 읽어 이어 감")
+    void keepsApprovalWhenReadExpired() {
+        approvedAndFilled();
+        fail(new ReadCall(null), ToolErrorCode.COMMAND_EXPIRED);
+        assertThat(runFake("신청해 줘")).isEqualTo(new RunOnPhone(new ReadCall(null)));
+        finish(new ReadCall(null), FILLED);
+        assertThat(runFake("신청해 줘")).isEqualTo(new RunOnPhone(ActCall.click(6)));
+
+        // 제출한 뒤 확인하는 읽기
+        finish(ActCall.click(6), COMPLETED);
+        fail(new ReadCall(null), ToolErrorCode.COMMAND_EXPIRED);
+        assertThat(runFake("신청해 줘")).isEqualTo(new RunOnPhone(new ReadCall(null)));
+        finish(new ReadCall(null), COMPLETED);
+        assertThat(((AskUser) runFake("신청해 줘")).call().status()).isEqualTo(Status.DONE);
+    }
+
+    @Test
     @DisplayName("제출이 반영됐는지 모르면 다시 누르지 않고, 읽은 뒤 사용자에게 확인을 부탁함")
     void neverResubmitsUnknownResult() {
         approvedAndFilled();

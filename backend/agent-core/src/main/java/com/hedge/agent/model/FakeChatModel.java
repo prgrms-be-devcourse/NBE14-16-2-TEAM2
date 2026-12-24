@@ -203,8 +203,11 @@ public class FakeChatModel implements ChatModel {
                 submitted = true;
                 uncertain = true;
             }
+            // 읽기의 기한만 지났으면 승인은 그대로 유효
+            boolean writeExpired = error == ToolErrorCode.COMMAND_EXPIRED && call instanceof ActCall act
+                && (act.type() == ActCall.Type.INPUT || act.type() == ActCall.Type.CLICK);
             if (error == ToolErrorCode.SCREEN_CHANGED || error == ToolErrorCode.VALUE_MISMATCH
-                || error == ToolErrorCode.NOT_APPROVED || error == ToolErrorCode.COMMAND_EXPIRED) {
+                || error == ToolErrorCode.NOT_APPROVED || writeExpired) {
                 plan = null;
             }
         }
