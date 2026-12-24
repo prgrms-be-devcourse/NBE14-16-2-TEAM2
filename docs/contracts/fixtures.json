@@ -1,0 +1,500 @@
+{
+  "meta": {
+    "version": "1.0.0",
+    "baselineCommit": "fc9773c255cdb14440e6a1ce82f9b835e6cc2936",
+    "agentPr7Head": "2564eee620a1b75f963d80fa655c98a58e3e875b",
+    "scenario": "가상의 로컬 연습용 신청서; 실제 외부 쓰기 금지",
+    "fixedClock": "2027-01-05T09:00:00+09:00",
+    "notes": "최상위 이름, commandResults의 ID 키, workerCases의 구분은 테스트용이며 wire 필드가 아니다. browser/PLAN target 확장 포함."
+  },
+  "workerCases": {
+    "loopInput": {
+      "taskId": 35,
+      "request": "백엔드 모임 신청해 줘",
+      "history": []
+    },
+    "searchCall": {
+      "query": "백엔드 모임"
+    },
+    "readOnPhone": {
+      "url": null
+    },
+    "actInputCall": {
+      "type": "INPUT",
+      "url": null,
+      "direction": null,
+      "elementNo": null,
+      "inputs": [
+        {
+          "elementNo": 1,
+          "field": "이름"
+        },
+        {
+          "elementNo": 2,
+          "field": "참석 날짜"
+        }
+      ]
+    },
+    "askPlanCall": {
+      "type": "PLAN",
+      "content": "이렇게 신청할까요?",
+      "options": [],
+      "title": "백엔드 모임 신청",
+      "fields": [
+        {
+          "label": "이름",
+          "value": "김민수"
+        },
+        {
+          "label": "참석 날짜",
+          "value": "1월 10일"
+        }
+      ],
+      "target": "백엔드 모임 신청",
+      "submitNo": 3,
+      "reason": "신청 마감 전",
+      "handoffReason": null,
+      "status": null
+    },
+    "askResultCall": {
+      "type": "RESULT",
+      "content": "신청 내역에서 반영 확인",
+      "options": [],
+      "title": "신청 완료",
+      "fields": [],
+      "target": null,
+      "submitNo": null,
+      "reason": null,
+      "handoffReason": null,
+      "status": "DONE"
+    }
+  },
+  "approvalRequest": {
+    "decision": "APPROVE",
+    "planVersion": 1,
+    "reason": null
+  },
+  "approvalResponse": {
+    "taskId": 35,
+    "status": "APPROVED"
+  },
+  "messagesResponse": {
+    "hasMore": false,
+    "messages": [
+      {
+        "id": 101,
+        "taskId": 35,
+        "role": "AGENT",
+        "type": "PLAN",
+        "content": "이렇게 신청할까요?",
+        "payload": {
+          "planVersion": 1,
+          "siteOrigin": "https://example.com",
+          "targetUrl": "https://example.com/meetup/apply",
+          "title": "백엔드 모임 신청",
+          "fields": [
+            {
+              "label": "이름",
+              "value": "김민수"
+            },
+            {
+              "label": "참석 날짜",
+              "value": "1월 10일"
+            }
+          ],
+          "reason": "신청 마감 전",
+          "target": "백엔드 모임 신청"
+        },
+        "createdAt": "2027-01-05T09:01:00+09:00"
+      }
+    ],
+    "activeTasks": [
+      {
+        "taskId": 35,
+        "status": "AWAITING_APPROVAL",
+        "planVersion": 1,
+        "pendingMessageId": null,
+        "expiresAt": "2027-01-06T09:01:00+09:00",
+        "reconciliationRequired": false
+      }
+    ]
+  },
+  "cards": {
+    "TEXT": null,
+    "QUESTION": {
+      "options": [
+        {
+          "id": "1",
+          "label": "1월 10일"
+        }
+      ]
+    },
+    "SITE_PERMISSION": {
+      "siteOrigin": "https://example.com",
+      "options": [
+        {
+          "id": "ALLOW",
+          "label": "허용"
+        },
+        {
+          "id": "DENY",
+          "label": "허용 안 함"
+        }
+      ]
+    },
+    "PLAN": {
+      "planVersion": 1,
+      "siteOrigin": "https://example.com",
+      "targetUrl": "https://example.com/meetup/apply",
+      "title": "백엔드 모임 신청",
+      "fields": [
+        {
+          "label": "이름",
+          "value": "김민수"
+        },
+        {
+          "label": "참석 날짜",
+          "value": "1월 10일"
+        }
+      ],
+      "reason": "신청 마감 전",
+      "target": "백엔드 모임 신청"
+    },
+    "HANDOFF": {
+      "reason": "LOGIN",
+      "siteOrigin": "https://example.com",
+      "options": [
+        {
+          "id": "CONTINUE",
+          "label": "계속"
+        }
+      ]
+    },
+    "RESULT": {
+      "planVersion": 1,
+      "siteOrigin": "https://example.com",
+      "targetUrl": "https://example.com/meetup/apply",
+      "status": "DONE",
+      "title": "백엔드 모임 신청 완료",
+      "fields": [
+        {
+          "label": "이름",
+          "value": "김민수"
+        },
+        {
+          "label": "참석 날짜",
+          "value": "1월 10일"
+        }
+      ]
+    }
+  },
+  "commands": [
+    {
+      "commandId": 501,
+      "taskId": 35,
+      "commandNo": 1,
+      "type": "OPEN",
+      "isWrite": false,
+      "planVersion": null,
+      "siteOrigin": "https://example.com",
+      "url": "https://example.com/meetup/apply",
+      "screenCommandId": null,
+      "elementNo": null,
+      "value": null,
+      "direction": null,
+      "expectedValues": null,
+      "expiresAt": "2027-01-05T09:00:30+09:00",
+      "expectedTarget": null
+    },
+    {
+      "commandId": 502,
+      "taskId": 35,
+      "commandNo": 2,
+      "type": "READ",
+      "isWrite": false,
+      "planVersion": null,
+      "siteOrigin": "https://example.com",
+      "url": null,
+      "screenCommandId": null,
+      "elementNo": null,
+      "value": null,
+      "direction": null,
+      "expectedValues": null,
+      "expiresAt": "2027-01-05T09:00:45+09:00",
+      "expectedTarget": null
+    },
+    {
+      "commandId": 503,
+      "taskId": 35,
+      "commandNo": 3,
+      "type": "INPUT",
+      "isWrite": true,
+      "planVersion": 1,
+      "siteOrigin": "https://example.com",
+      "url": null,
+      "screenCommandId": 502,
+      "elementNo": 1,
+      "value": "김민수",
+      "direction": null,
+      "expectedValues": null,
+      "expiresAt": "2027-01-05T09:01:30+09:00",
+      "expectedTarget": null
+    },
+    {
+      "commandId": 504,
+      "taskId": 35,
+      "commandNo": 4,
+      "type": "INPUT",
+      "isWrite": true,
+      "planVersion": 1,
+      "siteOrigin": "https://example.com",
+      "url": null,
+      "screenCommandId": 503,
+      "elementNo": 2,
+      "value": "1월 10일",
+      "direction": null,
+      "expectedValues": null,
+      "expiresAt": "2027-01-05T09:01:45+09:00",
+      "expectedTarget": null
+    },
+    {
+      "commandId": 505,
+      "taskId": 35,
+      "commandNo": 5,
+      "type": "CLICK",
+      "isWrite": true,
+      "planVersion": 1,
+      "siteOrigin": "https://example.com",
+      "url": null,
+      "screenCommandId": 504,
+      "elementNo": 3,
+      "value": null,
+      "direction": null,
+      "expectedValues": [
+        {
+          "elementNo": 1,
+          "label": "이름",
+          "value": "김민수"
+        },
+        {
+          "elementNo": 2,
+          "label": "참석 날짜",
+          "value": "1월 10일"
+        }
+      ],
+      "expiresAt": "2027-01-05T09:02:00+09:00",
+      "expectedTarget": {
+        "actionUrl": "https://example.com/meetup/apply",
+        "method": "POST",
+        "contextLabel": "백엔드 모임 신청"
+      }
+    },
+    {
+      "commandId": 506,
+      "taskId": 35,
+      "commandNo": 6,
+      "type": "READ",
+      "isWrite": false,
+      "planVersion": null,
+      "siteOrigin": "https://example.com",
+      "url": null,
+      "screenCommandId": null,
+      "elementNo": null,
+      "value": null,
+      "direction": null,
+      "expectedValues": null,
+      "expiresAt": "2027-01-05T09:02:30+09:00",
+      "expectedTarget": null
+    }
+  ],
+  "commandResults": {
+    "501": {
+      "status": "DONE",
+      "errorCode": null,
+      "screen": {
+        "url": "https://example.com/meetup/apply",
+        "title": "백엔드 모임 신청",
+        "text": "[1] 이름 입력칸: 비어 있음\n[2] 참석 날짜 선택: 선택 안 함\n[3] 신청하기 버튼",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": [
+          {
+            "elementNo": 3,
+            "actionUrl": "https://example.com/meetup/apply",
+            "method": "POST",
+            "contextLabel": "백엔드 모임 신청"
+          }
+        ]
+      }
+    },
+    "502": {
+      "status": "DONE",
+      "errorCode": null,
+      "screen": {
+        "url": "https://example.com/meetup/apply",
+        "title": "백엔드 모임 신청",
+        "text": "[1] 이름 입력칸: 비어 있음\n[2] 참석 날짜 선택: 선택 안 함\n[3] 신청하기 버튼",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": [
+          {
+            "elementNo": 3,
+            "actionUrl": "https://example.com/meetup/apply",
+            "method": "POST",
+            "contextLabel": "백엔드 모임 신청"
+          }
+        ]
+      }
+    },
+    "503": {
+      "status": "DONE",
+      "errorCode": null,
+      "screen": {
+        "url": "https://example.com/meetup/apply",
+        "title": "백엔드 모임 신청",
+        "text": "[1] 이름 입력칸: 김민수\n[2] 참석 날짜 선택: 선택 안 함\n[3] 신청하기 버튼",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": [
+          {
+            "elementNo": 3,
+            "actionUrl": "https://example.com/meetup/apply",
+            "method": "POST",
+            "contextLabel": "백엔드 모임 신청"
+          }
+        ]
+      }
+    },
+    "504": {
+      "status": "DONE",
+      "errorCode": null,
+      "screen": {
+        "url": "https://example.com/meetup/apply",
+        "title": "백엔드 모임 신청",
+        "text": "[1] 이름 입력칸: 김민수\n[2] 참석 날짜 선택: 1월 10일\n[3] 신청하기 버튼",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": [
+          {
+            "elementNo": 3,
+            "actionUrl": "https://example.com/meetup/apply",
+            "method": "POST",
+            "contextLabel": "백엔드 모임 신청"
+          }
+        ]
+      }
+    },
+    "505": {
+      "status": "DONE",
+      "errorCode": null,
+      "screen": {
+        "url": "https://example.com/meetup/complete",
+        "title": "신청 완료",
+        "text": "백엔드 모임 신청 완료. 신청 내역: 김민수, 1월 10일",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": []
+      }
+    },
+    "506": {
+      "status": "DONE",
+      "errorCode": null,
+      "screen": {
+        "url": "https://example.com/meetup/complete",
+        "title": "신청 완료",
+        "text": "백엔드 모임 신청 완료. 신청 내역: 김민수, 1월 10일",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": []
+      }
+    }
+  },
+  "negativeResults": {
+    "valueMismatch": {
+      "status": "FAILED",
+      "errorCode": "VALUE_MISMATCH",
+      "screen": {
+        "url": "https://example.com/meetup/apply",
+        "title": "백엔드 모임 신청",
+        "text": "[1] 이름 입력칸: 다른 값\n[2] 참석 날짜 선택: 1월 10일\n[3] 신청하기 버튼",
+        "truncated": false,
+        "hasPasswordField": false,
+        "submissionTargets": [
+          {
+            "elementNo": 3,
+            "actionUrl": "https://example.com/meetup/apply",
+            "method": "POST",
+            "contextLabel": "백엔드 모임 신청"
+          }
+        ]
+      }
+    },
+    "unknown": {
+      "status": "FAILED",
+      "errorCode": "RESULT_UNKNOWN",
+      "screen": null
+    },
+    "notApproved": {
+      "status": "FAILED",
+      "errorCode": "NOT_APPROVED",
+      "screen": null
+    },
+    "screenChanged": {
+      "status": "FAILED",
+      "errorCode": "SCREEN_CHANGED",
+      "screen": null
+    },
+    "siteNotAllowed": {
+      "status": "FAILED",
+      "errorCode": "SITE_NOT_ALLOWED",
+      "screen": null
+    }
+  },
+  "negativeCases": [
+    {
+      "case": "UNAPPROVED_WRITE",
+      "patch": {
+        "planVersion": null
+      },
+      "expected": "reject before execution"
+    },
+    {
+      "case": "EXPIRED_COMMAND",
+      "now": "2027-01-05T09:02:01+09:00",
+      "commandId": 505,
+      "expected": "no execution; read only"
+    },
+    {
+      "case": "STARTED_WITHOUT_RESULT",
+      "commandId": 505,
+      "journal": "STARTED",
+      "expected": "RESULT_UNKNOWN; read only"
+    },
+    {
+      "case": "DIFFERENT_TARGET",
+      "commandId": 505,
+      "actualTarget": {
+        "actionUrl": "https://example.com/meetup/apply",
+        "method": "POST",
+        "contextLabel": "다른 모임"
+      },
+      "expected": "SCREEN_CHANGED"
+    },
+    {
+      "case": "STALE_PLAN",
+      "currentPlanVersion": 2,
+      "request": {
+        "decision": "APPROVE",
+        "planVersion": 1,
+        "reason": null
+      },
+      "expected": "HTTP 409; refresh card"
+    },
+    {
+      "case": "CANCEL_AFTER_CLAIM",
+      "commandId": 505,
+      "taskStatus": "CANCELED",
+      "expected": "no new write; reconcile if already started"
+    }
+  ]
+}

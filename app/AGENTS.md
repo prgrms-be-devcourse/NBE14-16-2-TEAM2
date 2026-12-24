@@ -1,5 +1,9 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
+## HEDGE V2 shared contract
+
+Before changing task, approval, card, browser command, or result interfaces, read [the repository-wide AI instructions](../AGENTS.md) and [the shared contracts](../docs/contracts/README.md). Use the same fixtures; do not invent a second app-side contract. Changes to cross-part interfaces need producer/consumer review. Follow the Expo rules below.
+
 ## Expo has changed — do not trust your training data
 
 Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo SDK, Expo Services, or React Native API:
