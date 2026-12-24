@@ -1,0 +1,85 @@
+package com.hedge.agent.tool;
+
+import java.util.List;
+
+/**
+ * 사용자에게 묻기, 승인받기, 넘기기, 결과 알리기. 종류의 이름은 채팅 카드와 같음.
+ *
+ * <p>사이트 허용 카드(SITE_PERMISSION)는 모델이 아니라 서버가 만듦.
+ *
+ * @param content       채팅에 보여 줄 글
+ * @param options       QUESTION의 선택지. 직접 적게 하려면 비움
+ * @param title         PLAN은 할 일, RESULT는 결과 한 줄
+ * @param fields        PLAN에서 보낼 값 전부. 화면에 이미 들어 있던 값도 포함
+ * @param target        PLAN의 제출 대상. 받는 사람이나 글 제목처럼 화면에 보이는 글 그대로. 없으면 null
+ * @param submitNo      PLAN이 승인되면 마지막에 누를 항목 번호. 지금 화면에 없으면 null
+ * @param reason        PLAN을 제안하는 이유. 없으면 null
+ * @param handoffReason HANDOFF의 이유
+ * @param status        RESULT의 성공 여부
+ */
+public record AskCall(
+        Type type,
+        String content,
+        List<String> options,
+        String title,
+        List<Field> fields,
+        String target,
+        Integer submitNo,
+        String reason,
+        HandoffReason handoffReason,
+        Status status) implements ToolCall {
+
+    public enum Type { QUESTION, PLAN, HANDOFF, RESULT }
+
+    public enum HandoffReason { LOGIN, VERIFICATION, CAPTCHA, PAYMENT, BLOCKED }
+
+    public enum Status { DONE, FAILED }
+
+    // planned_actions의 컬럼 길이
+    private static final int MAX_TITLE = 200;
+    private static final int MAX_REASON = 500;
+
+    // label은 화면에 적힌 항목 이름 그대로. 제출 직전에 화면과 비교함
+    public record Field(String label, String value) {
+
+        public Field {
+            ToolCall.require(ToolCall.hasText(label), "fields의 label이 필요합니다.");
+            ToolCall.require(value != null, "fields의 value가 필요합니다.");
+        }
+    }
+
+    public AskCall {
+        options = options == null ? List.of() : List.copyOf(options);
+        fields = fields == null ? List.of() : List.copyOf(fields);
+        ToolCall.require(type != null, "type이 필요합니다.");
+        ToolCall.require(ToolCall.hasText(content), "content가 필요합니다.");
+        ToolCall.require(options.isEmpty() || type == Type.QUESTION, "options는 QUESTION에만 넣을 수 있습니다.");
+        ToolCall.require((type == Type.PLAN || type == Type.RESULT) == ToolCall.hasText(title),
+                "title은 PLAN과 RESULT에만 필요합니다.");
+        ToolCall.require(title == null || title.length() <= MAX_TITLE, "title은 200자까지입니다.");
+        ToolCall.require(type == Type.PLAN || (fields.isEmpty() && target == null && submitNo == null && reason == null),
+                "fields, target, submitNo, reason은 PLAN에만 넣을 수 있습니다.");
+        ToolCall.require(fields.stream().map(Field::label).distinct().count() == fields.size(),
+                "fields의 label은 겹칠 수 없습니다.");
+        ToolCall.require(reason == null || reason.length() <= MAX_REASON, "reason은 500자까지입니다.");
+        ToolCall.require((type == Type.HANDOFF) == (handoffReason != null), "handoffReason은 HANDOFF에만 필요합니다.");
+        ToolCall.require((type == Type.RESULT) == (status != null), "status는 RESULT에만 필요합니다.");
+    }
+
+    public static AskCall question(String content, List<String> options) {
+        return new AskCall(Type.QUESTION, content, options, null, null, null, null, null, null, null);
+    }
+
+    public static AskCall plan(
+            String content, String title, List<Field> fields, String target, Integer submitNo, String reason) {
+        return new AskCall(Type.PLAN, content, null, title, fields, target, submitNo, reason, null, null);
+    }
+
+    public static AskCall handoff(String content, HandoffReason reason) {
+        return new AskCall(Type.HANDOFF, content, null, null, null, null, null, null, reason, null);
+    }
+
+    public static AskCall result(String content, String title, Status status) {
+        return new AskCall(Type.RESULT, content, null, title, null, null, null, null, null, status);
+    }
+}
