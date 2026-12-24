@@ -1,13 +1,14 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput } from 'react-native';
 
-import {logIn, signUp} from '@/api/auth';
+import { logIn, signUp } from '@/api/auth';
 import { ApiError } from '@/api/client';
+import { saveToken } from '@/auth/token-store';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import {router} from "expo-router";
 
 // 로그인과 회원가입을 한 화면에서 전환
 export default function LoginScreen() {
@@ -30,13 +31,9 @@ export default function LoginScreen() {
         await signUp(trimmedEmail, password);
         setIsSignUp(false); // 이어서 하는 로그인이 실패해도 다시 가입하지 않게 함
       }
-      // TODO 빈칸 1: 서버가 준 토큰을 저장하기
-      //   1) 아래 줄의 답을 result에 담기. const result = await ... 모양 (화면 읽기에서 해 본 것)
-      //   2) 그다음 줄에서 saveToken에 result 안의 accessToken을 넘기기. 점(.)으로 꺼내면 됨
-      //      saveToken은 '@/auth/token-store'에서 import하기
-      //   저장은 채팅으로 이동하기 전에 해야 함
-      await logIn(trimmedEmail, password)
-      router.replace('/chat')
+      const { accessToken } = await logIn(trimmedEmail, password);
+      saveToken(accessToken);
+      router.replace('/chat'); // 로그인 화면을 교체하므로 뒤로 가기로 돌아오지 않음
     } catch (error) {
       setMessage(toErrorMessage(error));
     } finally {
