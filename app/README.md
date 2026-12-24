@@ -53,8 +53,43 @@ npx expo start
 | `src/app` | 화면. 파일 이름이 주소가 됩니다. 화면이 아닌 코드는 두지 않습니다. |
 | `src/app/(tabs)` | 로그인한 뒤의 화면. 채팅, 사이트, 설정 |
 | `src/api` | 서버 요청 |
+| `src/browser` | 앱 안의 브라우저에서 화면을 읽고 조작하는 스크립트 |
 | `src/components` | 여러 화면에서 쓰는 부품 |
 | `src/constants`, `src/hooks` | 색과 간격, 밝은·어두운 화면 처리 |
+
+## 화면을 읽고 조작하는 스크립트
+
+> 명령과 결과의 형식은 [공통 계약](../docs/contracts/02-browser.md)을 따릅니다. 누르기 결과(Q2), 화면 글의 형식(Q4), 제출 대상 이름(Q5)은 C의 제안대로 만들었으며, 안건 목록에서 결정되면 맞춰 고칩니다.
+
+`src/browser/page-script.ts`의 `buildPageScript(command)`가 WebView에 넣을 코드를 만듭니다. 페이지 안에서는 계약의 `executeCommand(command)`가 실행됩니다.
+
+```tsx
+webViewRef.current?.injectJavaScript(buildPageScript(command));
+
+// onMessage
+const { commandId, result } = JSON.parse(event.nativeEvent.data) as PageMessage;
+```
+
+| 명령 | 앱이 할 일 |
+| --- | --- |
+| `OPEN` | 앱이 주소를 열고, 다 열리면 같은 `commandId`로 `READ`를 실행합니다. 스크립트에는 `OPEN`을 보내지 않습니다. |
+| `READ`, `INPUT`, `SCROLL` | `result`를 그대로 서버에 보냅니다. |
+| `CLICK` | 성공하면 `screen`이 `null`로 옵니다. 새 페이지가 뜨거나 화면이 멈춘 뒤, 같은 `commandId`로 `READ`를 실행해 받은 `result`를 서버에 보냅니다. |
+
+- **실패해도 화면이 함께 올 수 있습니다.** 참고용이라 그 화면의 번호로는 명령을 보내지 않습니다. 다음 명령을 보내려면 `READ`부터 실행합니다.
+- **허용한 사이트에서만 실행합니다.** 지금 페이지가 `siteOrigin`과 다르면 아무것도 하지 않고 `screen` 없이 `SITE_NOT_ALLOWED`로 답합니다. `CLICK` 뒤에 이어서 실행하는 `READ`도 같으므로, 원래 명령의 `siteOrigin`을 그대로 넣습니다.
+- **비밀번호, 인증번호, 카드 정보 칸은 읽거나 입력하지 않습니다.** 인증번호와 카드 정보는 `autocomplete`가 `one-time-code`이거나 `cc-`로 시작하는 칸만 알아봅니다. `hasPasswordField`는 비밀번호 칸이 있을 때만 `true`입니다.
+- **스크립트는 매번 함께 들어갑니다.** 페이지가 바뀌었는지 앱이 확인하지 않아도 됩니다.
+- **결과가 오지 않을 수 있습니다.** 입력만 해도 다른 페이지로 넘어가는 사이트가 있습니다. 결과가 오기 전에 새 페이지가 뜨면 `CLICK`처럼 `READ`를 이어서 실행합니다.
+- **새 창으로 열리는 링크:** WebView에 `setSupportMultipleWindows={false}`를 넣어야 같은 화면에서 열립니다.
+- **메시지는 페이지도 보낼 수 있습니다.** 기다리는 `commandId`와 다른 메시지는 버립니다.
+- **읽지 못하는 것:** `iframe`과 shadow DOM의 내용, 파일 칸, 글을 꾸미는 편집기(`contenteditable`)
+
+스크립트를 고칠 때는 `src/browser/page-runtime.js`를 고치고 아래 명령으로 앱에 넣을 파일을 다시 만듭니다. PC 브라우저의 개발자 도구에 이 파일을 붙여 넣고 `await __hedge.executeCommand({ commandId: 1, type: 'READ', siteOrigin: location.origin })`를 실행하면 앱 없이 시험할 수 있습니다.
+
+```bash
+npm run build:page-script
+```
 
 ## 함께 지킬 것
 
@@ -66,6 +101,10 @@ npx expo start
 ## PR 올리기 전에
 
 CI는 백엔드만 빌드합니다. 앱은 직접 확인합니다. (`app` 폴더에서)
+
+```bash
+npm test
+```
 
 ```bash
 npm run lint
