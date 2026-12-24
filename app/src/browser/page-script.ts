@@ -12,8 +12,11 @@ export type Command = {
   url: string | null;
   screenCommandId: number | null;
   elementNo: number | null;
+  // INPUT에서만 사용. 지금 칸의 이름과 다르면 입력하지 않고 SCREEN_CHANGED로 답함
+  label: string | null;
   value: string | null;
   direction: 'UP' | 'DOWN' | null;
+  // 제출하는 CLICK에서만 사용. 하나라도 화면과 다르면 누르지 않고 VALUE_MISMATCH로 답함
   expectedValues: { elementNo: number; label: string; value: string }[] | null;
   expectedTarget: SubmissionTarget | null;
   expiresAt: string;
@@ -31,12 +34,19 @@ export type PageErrorCode =
   | 'SITE_NOT_ALLOWED'
   | 'RESULT_UNKNOWN';
 
+export type ScreenItem = {
+  elementNo: number;
+  kind: '링크' | '버튼' | '입력칸' | '선택';
+  label: string;
+};
+
 export type Screen = {
   url: string;
   title: string | null;
   text: string;
   truncated: boolean;
   hasPasswordField: boolean;
+  items: ScreenItem[];
   submissionTargets: ({ elementNo: number } & SubmissionTarget)[];
 };
 

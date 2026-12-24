@@ -59,10 +59,10 @@
         case 'READ':
           break;
         case 'CLICK':
-          click(findItem(command, [LINK, BUTTON]));
+          click(findItem(command, [LINK, BUTTON]), command.expectedValues);
           return { status: 'DONE', errorCode: null, screen: null };
         case 'INPUT':
-          input(findItem(command, [TEXT, CHOICE]), command.value);
+          input(findInput(command), command.value);
           await settle();
           break;
         case 'SCROLL':
@@ -101,9 +101,86 @@
     return item;
   }
 
-  function click(item) {
+  // 읽은 뒤 이름이 바뀐 칸은 승인받은 칸이 아닐 수 있어 입력하지 않음
+  function findInput(command) {
+    const item = findItem(command, [TEXT, CHOICE]);
+    if (toItem(item.element).label !== command.label) {
+      throw new CommandError('SCREEN_CHANGED');
+    }
+    return item;
+  }
+
+  function click(item, expectedValues) {
     item.element.scrollIntoView?.({ block: 'center' });
+    // 비교와 누르기 사이에 페이지가 값을 바꿀 틈이 없도록 바로 이어서 실행
+    verifyBeforeSubmit(item.element, expectedValues);
     item.element.click();
+  }
+
+  // 화면의 값이 승인한 값과 모두 같고, 승인하지 않은 칸은 비어 있어야 통과
+  function verifyBeforeSubmit(button, expectedValues) {
+    const form = button.form ?? null;
+    const isSubmit = form !== null && (button.type === 'submit' || button.type === 'image');
+    // 제출 버튼인데 승인한 값이 오지 않았으면 승인한 칸이 없는 것으로 보고 확인
+    if (!expectedValues && !isSubmit) {
+      return;
+    }
+
+    // form 없이 만든 페이지는 무엇이 제출되는지 알 수 없어 화면의 모든 칸을 확인
+    const fields = fieldsOf(form);
+    const approved = new Set();
+    for (const { elementNo, label, value } of expectedValues ?? []) {
+      const element = screen.items[elementNo - 1]?.element;
+      const field = fields.find((candidate) => candidate.element === element);
+      if (
+        !field ||
+        isSecret(element) ||
+        field.label !== label ||
+        typeof value !== 'string' ||
+        valueOf(field) !== normalizeLines(value) ||
+        isAmbiguous(field, value)
+      ) {
+        throw new CommandError('VALUE_MISMATCH');
+      }
+      approved.add(element);
+    }
+    if (fields.some((field) => !approved.has(field.element) && hasValue(field))) {
+      throw new CommandError('VALUE_MISMATCH');
+    }
+  }
+
+  // 글자가 같은 선택지가 여럿이면 어느 것을 승인했는지 알 수 없음
+  function isAmbiguous(field, value) {
+    return (
+      field.kind === CHOICE &&
+      field.element.type !== 'checkbox' &&
+      optionsOf(field).filter((option) => option.text === value).length > 1
+    );
+  }
+
+  // 함께 제출되는 칸. 화면에 보이지 않는 칸도 포함하고, 제출되지 않는 비활성 칸은 뺌
+  // type=hidden은 사이트가 스스로 넣는 값이라 확인할 수 없어 뺌
+  function fieldsOf(form) {
+    const elements = form ? form.elements : document.querySelectorAll('input, select, textarea');
+    const fields = new Map();
+    for (const element of elements) {
+      const isField =
+        element.matches('input, select, textarea') &&
+        element.type !== 'hidden' &&
+        !BUTTON_INPUT_TYPES.has(element.type);
+      if (isField) {
+        const item = toItem(element);
+        if (!isDisabled(item)) {
+          fields.set(item.element, item);
+        }
+      }
+    }
+    return Array.from(fields.values());
+  }
+
+  // 비밀번호나 카드 정보 칸은 내용을 꺼내지 않고 비어 있는지만 확인
+  function hasValue(field) {
+    return field.element.type === 'checkbox' ? field.element.checked : valueOf(field) !== '';
   }
 
   function input(item, value) {
@@ -295,14 +372,20 @@
     walk(document.body, false);
     breakLine();
 
-    const text = lines.join('\n');
+    const fullText = lines.join('\n');
+    const text = truncate(fullText);
+    // 글이 잘려 번호가 보이지 않는 항목은 목록에서도 뺌
+    const shownCount = (text.match(/^\[\d+\] /gm) ?? []).length;
     const page = {
       url: location.href.slice(0, MAX_URL),
       title: document.title.slice(0, MAX_TITLE) || null,
-      text: truncate(text),
-      truncated: text.length > MAX_TEXT,
+      text,
+      truncated: fullText.length > MAX_TEXT,
       hasPasswordField,
-      submissionTargets,
+      items: items
+        .slice(0, shownCount)
+        .map(({ kind, label }, index) => ({ elementNo: index + 1, kind, label })),
+      submissionTargets: submissionTargets.filter(({ elementNo }) => elementNo <= shownCount),
     };
     return { items, page };
   }
@@ -332,6 +415,10 @@
     if (!form || (button.type !== 'submit' && button.type !== 'image')) {
       return null;
     }
+    const contextLabel = contextLabelOf(form);
+    if (!contextLabel) {
+      return null;
+    }
     // form.action은 이름이 action인 입력칸이 있으면 그 칸을 가리키므로 속성을 직접 읽음
     const action = button.getAttribute('formaction') || form.getAttribute('action');
     const method = button.getAttribute('formmethod') || form.getAttribute('method') || 'GET';
@@ -339,14 +426,14 @@
       return {
         actionUrl: action ? new URL(action, document.baseURI).href : location.href,
         method: method.toUpperCase(),
-        contextLabel: contextLabelOf(form),
+        contextLabel,
       };
     } catch {
       return null;
     }
   }
 
-  // 폼의 이름, 폼 바로 앞의 제목, 페이지 제목 순서로 처음 나오는 것
+  // 폼의 이름, 폼 바로 앞의 제목 순서로 처음 나오는 것. 페이지 제목만으로는 대상을 구분할 수 없어 쓰지 않음
   function contextLabelOf(form) {
     const heading = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6'))
       .filter(
@@ -356,9 +443,7 @@
           textOf(candidate),
       )
       .pop();
-    return (
-      shorten(ariaLabel(form) || (heading && textOf(heading)) || clean(document.title)) || NO_NAME
-    );
+    return shorten(ariaLabel(form) || (heading ? textOf(heading) : ''));
   }
 
   function describe(item) {

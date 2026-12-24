@@ -44,17 +44,24 @@ function open(body, url = 'https://example.com/apply') {
   window.eval(runtime);
 
   let commandId = 0;
-  // 앱과 주고받는 것처럼 결과를 JSON으로 바꿨다가 읽음
-  const send = async (command) =>
-    JSON.parse(
+  let items = [];
+  // 앱과 주고받는 것처럼 결과를 JSON으로 바꿨다가 읽음. 항목 이름은 마지막으로 읽은 화면에서 가져옴
+  const send = async (command) => {
+    const result = JSON.parse(
       JSON.stringify(
         await window.__hedge.executeCommand({
           commandId: ++commandId,
           siteOrigin: window.location.origin,
+          label: command.type === 'INPUT' ? (items[command.elementNo - 1]?.label ?? null) : null,
           ...command,
         }),
       ),
     );
+    if (result.status === 'DONE' && result.screen) {
+      items = result.screen.items;
+    }
+    return result;
+  };
   return {
     window,
     document: window.document,
@@ -63,7 +70,8 @@ function open(body, url = 'https://example.com/apply') {
     read: () => send({ type: 'READ' }),
     input: (elementNo, value) =>
       send({ type: 'INPUT', screenCommandId: commandId, elementNo, value }),
-    click: (elementNo) => send({ type: 'CLICK', screenCommandId: commandId, elementNo }),
+    click: (elementNo, expectedValues) =>
+      send({ type: 'CLICK', screenCommandId: commandId, elementNo, expectedValues }),
   };
 }
 
@@ -72,6 +80,27 @@ function assertFailed({ screen, ...result }, errorCode, message) {
   assert.deepEqual(result, { status: 'FAILED', errorCode }, message);
   assert.equal(typeof screen?.text, 'string', message);
 }
+
+// FORM에 넣을 값을 승인한 것
+const APPROVED = [
+  { elementNo: 1, label: '이름', value: '김민수' },
+  { elementNo: 2, label: '이메일', value: 'minsu@example.com' },
+  { elementNo: 3, label: '참가 분야', value: '백엔드' },
+  { elementNo: 4, label: '참가 방식', value: '온라인' },
+  { elementNo: 5, label: '개인정보 수집 동의', value: '선택함' },
+];
+
+// 승인한 값을 모두 입력해 제출만 남은 화면
+async function openFilled(extra = '') {
+  const page = open(FORM.replace('<button>', `${extra}<button>`));
+  await page.read();
+  for (const { elementNo, value } of APPROVED) {
+    assert.equal((await page.input(elementNo, value)).status, 'DONE');
+  }
+  return page;
+}
+
+const DONE = { status: 'DONE', errorCode: null, screen: null };
 
 test('앱에 넣는 문자열이 page-runtime.js와 같다 (다르면 npm run build:page-script)', async () => {
   const generated = await readFile(OUTPUT, 'utf8');
@@ -98,6 +127,15 @@ test('화면을 글로 바꾸고 항목에 번호를 붙인다', async () => {
     ].join('\n'),
     truncated: false,
     hasPasswordField: false,
+    items: [
+      { elementNo: 1, kind: '입력칸', label: '이름' },
+      { elementNo: 2, kind: '입력칸', label: '이메일' },
+      { elementNo: 3, kind: '선택', label: '참가 분야' },
+      { elementNo: 4, kind: '선택', label: '참가 방식' },
+      { elementNo: 5, kind: '선택', label: '개인정보 수집 동의' },
+      { elementNo: 6, kind: '버튼', label: '신청하기' },
+      { elementNo: 7, kind: '링크', label: '신청 내역' },
+    ],
     submissionTargets: [
       {
         elementNo: 6,
@@ -121,7 +159,7 @@ test('명령만으로 입력하고 제출한다', async () => {
   assert.match(screen.text, /\[4\] 참가 방식 선택: 온라인 /);
   assert.match(screen.text, /\[5\] 개인정보 수집 동의 선택: 선택함 /);
 
-  assert.deepEqual(await page.click(6), { status: 'DONE', errorCode: null, screen: null });
+  assert.deepEqual(await page.click(6, APPROVED), DONE);
   assert.deepEqual(page.submitted, [
     { name: '김민수', email: 'minsu@example.com', track: 'be', mode: 'on', privacy: 'on' },
   ]);
@@ -247,6 +285,10 @@ test('20000자를 넘으면 줄 단위로 자르고 알린다', async () => {
   assert.equal(screen.truncated, true);
   assert.ok(screen.text.length <= 20000);
   assert.match(screen.text, /\n\[\d+\] 가{150} 버튼$/);
+  // 글에 번호가 남은 항목만 목록에 담음
+  const lastNo = Number(screen.text.match(/\[(\d+)\][^\n]*$/)[1]);
+  assert.equal(screen.items.length, lastNo);
+  assert.equal(screen.items.at(-1).elementNo, lastNo);
 });
 
 test('한 줄이 20000자를 넘으면 그 줄은 글자 단위로 자른다', async () => {
@@ -408,8 +450,132 @@ test('공통 계약의 예제 명령을 그대로 실행한다', async () => {
       assert.equal(result.screen, null);
     } else {
       assert.deepEqual(Object.keys(result.screen).sort(), Object.keys(expected.screen).sort());
+      assert.deepEqual(result.screen.items, expected.screen.items);
       assert.deepEqual(result.screen.submissionTargets, expected.screen.submissionTargets);
     }
   }
   assert.deepEqual(page.submitted, [{ name: '김민수', date: '1월 10일' }]);
+});
+
+test('폼의 이름과 폼 앞의 제목이 모두 없으면 제출 대상으로 알려 주지 않는다', async () => {
+  const { screen } = await open('<form action="/apply"><h2>폼 안의 제목</h2><button>보내기</button></form>').read();
+  assert.deepEqual(screen.submissionTargets, []);
+  assert.match(screen.text, /\[1\] 보내기 버튼$/);
+});
+
+test('입력할 칸의 이름이 명령과 다르면 입력하지 않는다', async () => {
+  const page = open(FORM);
+  await page.read();
+  const command = { type: 'INPUT', screenCommandId: 1, elementNo: 1, value: '김민수' };
+  assertFailed(await page.send({ ...command, label: '이메일' }), 'SCREEN_CHANGED');
+  assertFailed(await page.send({ ...command, label: null }), 'SCREEN_CHANGED');
+  // 읽은 뒤 페이지가 이름을 바꾼 경우
+  page.document.querySelector('label').textContent = '보호자 이름';
+  assertFailed(await page.send({ ...command, label: '이름' }), 'SCREEN_CHANGED');
+  assert.equal(page.document.getElementById('name').value, '');
+});
+
+// ───── 제출 직전 비교 ─────
+
+test('번호, 이름, 값 중 하나라도 승인한 것과 다르면 제출하지 않는다', async () => {
+  const change = (index, patch) =>
+    APPROVED.map((expected, i) => (i === index ? { ...expected, ...patch } : expected));
+  const cases = {
+    '값이 다름': change(0, { value: '김민지' }),
+    '이름이 다름': change(0, { label: '보호자 이름' }),
+    '번호가 다름': change(0, { elementNo: 2 }),
+    '없는 번호': change(0, { elementNo: 99 }),
+    '입력칸이 아닌 번호': change(0, { elementNo: 6, label: '신청하기' }),
+    '고른 값이 다름': change(3, { value: '오프라인' }),
+    '체크 상태가 다름': change(4, { value: '선택 안 함' }),
+    '값이 없음': change(0, { value: null }),
+    '승인에서 빠진 칸에 값이 있음': APPROVED.slice(1),
+    '승인한 값이 비어 있음': [],
+    '승인한 값이 오지 않음': null,
+  };
+  const page = await openFilled();
+  for (const [name, expectedValues] of Object.entries(cases)) {
+    await page.read();
+    assertFailed(await page.click(6, expectedValues), 'VALUE_MISMATCH', name);
+  }
+  assert.deepEqual(page.submitted, []);
+
+  await page.read();
+  assert.deepEqual(await page.click(6, APPROVED), DONE);
+  assert.equal(page.submitted.length, 1);
+});
+
+test('화면을 읽은 뒤 페이지가 값이나 이름을 바꾸면 제출하지 않는다', async () => {
+  const page = await openFilled();
+  const name = page.document.getElementById('name');
+  name.value = '다른 사람';
+  assertFailed(await page.click(6, APPROVED), 'VALUE_MISMATCH');
+
+  name.value = '김민수';
+  page.document.querySelector('label').textContent = '보호자 이름';
+  await page.read();
+  assertFailed(await page.click(6, APPROVED), 'VALUE_MISMATCH');
+  assert.deepEqual(page.submitted, []);
+});
+
+test('승인하지 않은 칸에 값이 있으면 제출하지 않는다', async () => {
+  const extras = [
+    '<label><input type="checkbox" name="marketing" checked> 마케팅 수신 동의</label>',
+    '<input type="checkbox" name="hidden" checked style="display:none">',
+    '<input type="radio" name="plan" value="유료" checked>',
+    '<select name="amount"><option>1만원</option></select>',
+    '<textarea name="memo">미리 적힌 글</textarea>',
+    '<input name="pw" type="password" value="secret">',
+  ];
+  const check = async (extra) => {
+    const page = await openFilled(extra);
+    const { screen } = await page.read();
+    const submit = Number(screen.text.match(/\[(\d+)\] 신청하기 버튼/)[1]);
+    assertFailed(await page.click(submit, APPROVED), 'VALUE_MISMATCH', extra);
+    assert.deepEqual(page.submitted, [], extra);
+  };
+  await Promise.all(extras.map(check));
+});
+
+test('비어 있는 칸, 제출되지 않는 칸, 다른 폼의 칸은 제출을 막지 않는다', async () => {
+  const page = await openFilled(`
+    <input type="hidden" name="token" value="t"><input name="old" value="지난 값" disabled>
+    <input type="checkbox" name="marketing" style="display:none">
+    <select name="job" style="display:none"><option value="">골라 주세요</option><option>개발자</option></select>`);
+  page.document.body.insertAdjacentHTML('beforeend', '<form><input name="q" value="검색어"></form>');
+  await page.read();
+  assert.deepEqual(await page.click(6, APPROVED), DONE);
+  assert.equal(page.submitted.length, 1);
+});
+
+test('form 없이 만든 페이지도 승인한 값이 오면 모든 칸을 비교한다', async () => {
+  const page = open(`
+    <input aria-label="제목" value="안녕하세요"><input aria-label="태그" value="공지">
+    <div role="button">올리기</div>`);
+  let clicked = 0;
+  page.document.querySelector('div').addEventListener('click', () => clicked++);
+  const title = { elementNo: 1, label: '제목', value: '안녕하세요' };
+  await page.read();
+  assertFailed(await page.click(3, [title]), 'VALUE_MISMATCH');
+  await page.read();
+  const tag = { elementNo: 2, label: '태그', value: '공지' };
+  assert.deepEqual(await page.click(3, [title, tag]), DONE);
+  assert.equal(clicked, 1);
+});
+
+test('글자가 같은 선택지가 미리 골라져 있으면 제출하지 않는다', async () => {
+  const page = open(`<h1>예약</h1><form>
+    <select aria-label="시간"><option value="1">오전</option><option value="2">오전</option></select>
+    <button>예약하기</button></form>`);
+  await page.read();
+  const time = { elementNo: 1, label: '시간', value: '오전' };
+  assertFailed(await page.click(2, [time]), 'VALUE_MISMATCH');
+  assert.deepEqual(page.submitted, []);
+});
+
+test('제출하지 않는 버튼과 링크는 입력한 값이 있어도 누를 수 있다', async () => {
+  const page = await openFilled('<button type="button">주소 찾기</button>');
+  await page.read();
+  assert.deepEqual(await page.click(6), DONE);
+  assert.deepEqual(page.submitted, []);
 });
