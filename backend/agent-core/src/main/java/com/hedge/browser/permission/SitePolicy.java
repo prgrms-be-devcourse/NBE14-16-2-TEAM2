@@ -24,6 +24,11 @@ class SitePolicy {
             ? Set.copyOf(properties.practiceOrigins()) : Set.of();
     }
 
+    // local 프로필에서 설정에 적은 연습용 사이트인지
+    boolean isPractice(String siteOrigin) {
+        return practiceOrigins.contains(siteOrigin);
+    }
+
     boolean isBlocked(SiteOrigin site) {
         String host = site.host();
         if (blockedHosts.stream().anyMatch(blocked -> isSameOrSubdomain(host, blocked))) {
