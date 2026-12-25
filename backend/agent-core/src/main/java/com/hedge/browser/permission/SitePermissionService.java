@@ -63,6 +63,11 @@ public class SitePermissionService {
         return site.isPresent();
     }
 
+    // 성공 화면을 알고 있는 연습용 사이트(practice/)인지. local 프로필이 아니면 항상 false
+    public boolean isPracticeSite(String siteOrigin) {
+        return siteOrigin != null && sitePolicy.isPractice(siteOrigin);
+    }
+
     // 최근에 허용한 순서
     @Transactional(readOnly = true)
     public List<SitePermission> findAllowed(long userId) {

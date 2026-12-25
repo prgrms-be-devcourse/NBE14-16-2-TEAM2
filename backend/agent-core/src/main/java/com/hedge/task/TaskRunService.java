@@ -51,6 +51,7 @@ public class TaskRunService {
     private final TaskRepository taskRepository;
     private final PlannedActionRepository plannedActionRepository;
     private final MessageWriter messageWriter;
+    private final TaskScreens taskScreens;
     private final ObjectProvider<ToolHistorySource> historySources;
     private final ObjectProvider<PhoneCommandIssuer> phoneCommandIssuer;
     private final ApprovedPlanService approvedPlanService;
@@ -116,8 +117,9 @@ public class TaskRunService {
             fail(task, "NOT_SUBMITTED", NOT_SUBMITTED_TEXT);
             return;
         }
-        messageWriter.writeAgentText(task, content);
         task.moveTo(TaskStatus.COMPLETED);
+        taskScreens.clear(task.getId());
+        messageWriter.writeAgentText(task, content);
     }
 
     private void runOnPhone(Task task, ToolCall call) {
@@ -170,8 +172,9 @@ public class TaskRunService {
         } else if (hasApprovedPlan(task)) {
             fail(task, "NOT_SUBMITTED", NOT_SUBMITTED_TEXT);
         } else if (!unsettled && call.status() == AskCall.Status.FAILED) {
-            messageWriter.writeAgentText(task, call.content());
             task.end(TaskStatus.FAILED, "AGENT_REPORTED_FAILURE");
+            taskScreens.clear(task.getId());
+            messageWriter.writeAgentText(task, call.content());
         } else {
             fail(task, "RESULT_NOT_VERIFIED", FAILED_TEXT);
         }
@@ -185,9 +188,10 @@ public class TaskRunService {
             task.hold();
             return;
         }
-        plannedActionRepository.cancel(task.getId(), EnumSet.of(PlanStatus.PENDING, PlanStatus.APPROVED));
-        messageWriter.writeAgentText(task, text);
         task.end(TaskStatus.FAILED, reason);
+        plannedActionRepository.cancel(task.getId(), EnumSet.of(PlanStatus.PENDING, PlanStatus.APPROVED));
+        taskScreens.clear(task.getId());
+        messageWriter.writeAgentText(task, text);
     }
 
     // 제출했거나 반영 여부를 모르는 쓰기가 있고 결과가 아직 확정되지 않음

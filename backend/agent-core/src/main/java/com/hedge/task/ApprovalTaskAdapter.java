@@ -26,6 +26,7 @@ class ApprovalTaskAdapter implements ApprovalTasks {
     private final TaskMessageRepository messageRepository;
     private final MessageWriter messageWriter;
     private final TaskQueue taskQueue;
+    private final TaskScreens taskScreens;
 
     @Override
     public boolean lockDevice(long userId, long deviceId) {
@@ -77,13 +78,14 @@ class ApprovalTaskAdapter implements ApprovalTasks {
     @Override
     public void finish(long taskId, String content, ResultCard card) {
         Task task = find(taskId);
-        messageWriter.write(task, MessageRole.AGENT, MessageType.RESULT, content, toPayload(card));
         task.settle();
         if (card.status() == AskCall.Status.DONE) {
             task.moveTo(TaskStatus.COMPLETED);
         } else {
             task.end(TaskStatus.FAILED, "RESULT_FAILED");
         }
+        taskScreens.clear(taskId);
+        messageWriter.write(task, MessageRole.AGENT, MessageType.RESULT, content, toPayload(card));
         taskRepository.flush();
     }
 

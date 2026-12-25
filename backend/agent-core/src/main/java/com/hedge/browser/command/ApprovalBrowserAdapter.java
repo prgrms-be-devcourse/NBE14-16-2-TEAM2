@@ -1,6 +1,6 @@
 package com.hedge.browser.command;
 
-import com.hedge.browser.permission.SiteOrigin;
+import com.hedge.browser.permission.SitePermissionService;
 import com.hedge.task.approval.ApprovalBrowser;
 import java.util.List;
 import java.util.Optional;
@@ -14,6 +14,7 @@ class ApprovalBrowserAdapter implements ApprovalBrowser {
 
     private final BrowserCommandRepository commandRepository;
     private final ApprovedPlanReader approvedPlanReader;
+    private final SitePermissionService sitePermissionService;
 
     // 가장 최근 화면을 믿을 수 없으면 그 앞의 화면으로 대신하지 않음. 명령은 작업에 정해진 폰에만 전달되고 그 폰은 바뀌지 않음
     @Override
@@ -39,15 +40,24 @@ class ApprovalBrowserAdapter implements ApprovalBrowser {
         if (unsettled.size() > 1 || submit.getType() != CommandType.CLICK) {
             return Outcome.UNKNOWN;
         }
-        return approvedPlanReader.findApproved(submit.getTaskId(), submit.getPayload().planVersion())
-            .filter(plan -> commandRepository.findByTaskIdOrderByCommandNo(submit.getTaskId()).stream()
-                .filter(command -> command.getCommandNo() > submit.getCommandNo()
-                    && command.getType() == CommandType.READ && command.getStatus() == CommandStatus.DONE)
-                .reduce((first, last) -> last) // 마지막으로 다시 읽은 화면
-                .flatMap(BrowserCommand::findScreen)
-                .filter(screen -> submit.getPayload().siteOrigin().equals(SiteOrigin.of(screen.screen().url())))
-                .filter(screen -> AppliedEvidence.isShown(screen, plan.fields())).isPresent())
-            .isPresent() ? Outcome.APPLIED : Outcome.UNKNOWN;
+        return isConfirmed(submit) ? Outcome.APPLIED : Outcome.UNKNOWN;
+    }
+
+    // 제출 명령이 제때 성공해 연 화면과, 그 뒤 마지막으로 다시 읽은 화면을 모두 확인. 결과 불명이나 늦은 결과면 연 화면이 없음
+    private boolean isConfirmed(BrowserCommand submit) {
+        String siteOrigin = submit.getPayload().siteOrigin();
+        if (!sitePermissionService.isPracticeSite(siteOrigin)) {
+            return false;
+        }
+        Optional<CommandResult> opened = submit.findScreen();
+        Optional<CommandResult> reread = commandRepository.findByTaskIdOrderByCommandNo(submit.getTaskId()).stream()
+            .filter(command -> command.getCommandNo() > submit.getCommandNo()
+                && command.getType() == CommandType.READ && command.getStatus() == CommandStatus.DONE)
+            .reduce((first, last) -> last)
+            .flatMap(BrowserCommand::findScreen);
+        return opened.isPresent() && reread.isPresent()
+            && approvedPlanReader.findApproved(submit.getTaskId(), submit.getPayload().planVersion())
+                .filter(plan -> AppliedEvidence.confirms(siteOrigin, plan, opened.get(), reread.get())).isPresent();
     }
 
     private static Screen toScreen(long commandId, CommandResult result) {

@@ -19,7 +19,9 @@ import com.hedge.task.queue.TaskQueue;
 import com.hedge.task.queue.TaskRun;
 import com.hedge.worker.AgentRunner;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -28,6 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -36,19 +39,32 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.mysql.MySQLContainer;
 
 /**
  * HEDGEV2-17, 18, 19, 21의 실제 구현과 A의 ChatAgentLoop, FakeChatModel을 모두 연결. 대신하는 것은 폰뿐임.
- * 큐에 등록된 실행은 순서를 정할 수 있게 테스트가 직접 꺼내 실행함.
+ * 큐에 등록된 실행은 순서를 정할 수 있게 테스트가 직접 꺼내 실행함. 폰이 여는 사이트는 연습용 사이트로 설정함.
  */
-@SpringBootTest(properties = "db-scheduler.enabled=false")
+@SpringBootTest(properties = {
+    "db-scheduler.enabled=false", "hedge.site-policy.practice-origins=" + PracticePhone.SITE
+})
+@ActiveProfiles("local") // 연습용 사이트는 local에서만 인정함
 @Import(IntegrationTestSupport.QueueConfig.class)
 abstract class IntegrationTestSupport {
 
-    // 두 테스트 클래스가 함께 사용. 컨테이너는 Testcontainers가 테스트 프로세스와 함께 정리
+    // 화면의 글, 제목, 항목, 제출 대상이나 주소의 경로가 하나라도 남은 결과. JSON의 null은 SQL의 NULL이 아님
+    static final String HAS_SCREEN = """
+         (JSON_TYPE(c.result -> '$.result.screen.text') <> 'NULL'
+          OR JSON_TYPE(c.result -> '$.result.screen.title') <> 'NULL'
+          OR JSON_LENGTH(c.result -> '$.result.items') > 0
+          OR JSON_LENGTH(c.result -> '$.result.submissionTargets') > 0
+          OR c.result ->> '$.result.screen.url' REGEXP '^https?://[^/]+/')
+        """;
+
+    // 이 패키지의 테스트 클래스가 함께 사용. 컨테이너는 Testcontainers가 테스트 프로세스와 함께 정리
     @ServiceConnection
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
 
@@ -96,6 +112,17 @@ abstract class IntegrationTestSupport {
     @MockitoSpyBean
     TaskQueue taskQueue;
 
+    private final Set<Long> userIds = new HashSet<>(Set.of(0L)); // 이 테스트가 만든 사용자. 0은 빈 IN을 피하려고 넣음
+
+    // 어떤 경로로 끝났든 같음 (계약 03: 결과 화면은 작업 종료 후 삭제)
+    @AfterEach
+    void endedTasksKeepNoScreen() {
+        assertThat(jdbcClient.sql("""
+            SELECT CONCAT(t.status, ' ', c.type) FROM browser_commands c JOIN tasks t ON t.id = c.task_id
+            WHERE t.user_id IN (:userIds) AND t.status IN ('COMPLETED', 'REJECTED', 'CANCELED', 'EXPIRED', 'FAILED') AND
+            """ + HAS_SCREEN).param("userIds", userIds).query(String.class).list()).isEmpty();
+    }
+
     PracticePhone newPhone() {
         String email = UUID.randomUUID() + "@hedge.test";
         jdbcClient.sql("""
@@ -107,6 +134,7 @@ abstract class IntegrationTestSupport {
     }
 
     PracticePhone newPhone(long userId) {
+        userIds.add(userId);
         String installId = UUID.randomUUID().toString();
         jdbcClient.sql("""
             INSERT INTO devices (user_id, install_id, created_at, updated_at)

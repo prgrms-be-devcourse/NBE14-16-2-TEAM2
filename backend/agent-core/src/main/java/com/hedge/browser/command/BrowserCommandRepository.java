@@ -44,6 +44,10 @@ interface BrowserCommandRepository extends JpaRepository<BrowserCommand, Long> {
 
     List<BrowserCommand> findByTaskIdOrderByCommandNo(Long taskId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM BrowserCommand c WHERE c.taskId = :taskId ORDER BY c.commandNo")
+    List<BrowserCommand> findByTaskIdForUpdate(Long taskId);
+
     @Query("SELECT COALESCE(MAX(c.commandNo), 0) FROM BrowserCommand c WHERE c.taskId = :taskId")
     int findLastCommandNo(Long taskId);
 

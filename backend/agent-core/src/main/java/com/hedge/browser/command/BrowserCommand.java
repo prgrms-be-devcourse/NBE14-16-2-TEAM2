@@ -137,4 +137,11 @@ public class BrowserCommand extends BaseCreatedEntity {
     void keepLateResult(String digest, CommandResult result) {
         this.result = new StoredResult(digest, true, result);
     }
+
+    // 작업이 끝나면 화면만 지움. 재전송과 반영 여부를 판단할 digest, late, 상태, 오류 코드, 사이트는 남김
+    void removeScreen() {
+        if (result != null) {
+            this.result = new StoredResult(result.digest(), result.late(), result.result().withoutScreenContent());
+        }
+    }
 }

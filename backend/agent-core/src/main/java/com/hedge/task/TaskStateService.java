@@ -35,6 +35,7 @@ public class TaskStateService {
     private final PlannedActionRepository plannedActionRepository;
     private final MessageWriter messageWriter;
     private final TaskQueue taskQueue;
+    private final TaskScreens taskScreens;
 
     // 상태를 확인한 뒤 함께 저장할 내용이 있을 때 먼저 호출. 없는 작업이면 빈 값
     public Optional<TaskRef> lock(long taskId) {
@@ -118,6 +119,11 @@ public class TaskStateService {
         messageWriter.write(find(taskId), MessageRole.USER, MessageType.TEXT, text, null);
     }
 
+    // 서버의 안내를 대화에 남김. writeUserText와 같이 다른 행을 모두 잠근 뒤에 호출
+    public void writeAgentText(long taskId, String text) {
+        messageWriter.writeAgentText(find(taskId), text);
+    }
+
     // 보낸 쓰기의 반영 여부를 모름. 상태는 그대로 두고, 사이트에서 확인하기 전에는 새로 쓰지 못하게 함
     public void requireReconciliation(long taskId) {
         find(taskId).requireReconciliation();
@@ -142,7 +148,7 @@ public class TaskStateService {
     }
 
     /**
-     * 취소, 실패, 만료로 작업을 끝내고 유효한 제안을 취소함. 실행 중인 루프의 결과와 큐에 남은 실행은 모두 버려짐.
+     * 취소, 실패, 만료로 작업을 끝내고 유효한 제안을 취소하고 저장한 화면을 지움. 실행 중인 루프의 결과와 큐에 남은 실행은 모두 버려짐.
      * 폰에 보낼 명령의 취소는 호출한 쪽에서 같은 트랜잭션으로 처리.
      *
      * @param notice         대화에 남길 안내. 남기지 않으면 null
@@ -166,6 +172,7 @@ public class TaskStateService {
         }
         plannedActionRepository.cancel(
             taskId, outcomeUnknown ? EnumSet.of(PlanStatus.PENDING) : EnumSet.of(PlanStatus.PENDING, PlanStatus.APPROVED));
+        taskScreens.clear(taskId);
         if (notice != null) {
             messageWriter.writeAgentText(task, notice);
         }

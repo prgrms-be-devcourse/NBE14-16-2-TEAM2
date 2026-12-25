@@ -28,7 +28,11 @@ class TaskRows {
         }
 
         boolean needsResult() {
-            return !TERMINAL.contains(status) || reconciliationRequired;
+            return !isEnded() || reconciliationRequired;
+        }
+
+        boolean isEnded() {
+            return TERMINAL.contains(status);
         }
     }
 

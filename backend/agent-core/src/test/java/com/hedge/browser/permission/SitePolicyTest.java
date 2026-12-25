@@ -80,6 +80,18 @@ class SitePolicyTest {
             assertThat(app.getBean(SitePolicy.class).isBlocked(SiteOrigin.parse(url).orElseThrow())).isEqualTo(blocked));
     }
 
+    @Test
+    @DisplayName("성공 화면을 믿는 사이트는 local 프로필에서 설정에 적은 주소와 똑같은 사이트뿐임")
+    void recognizesPracticeSite() {
+        context.withPropertyValues("spring.profiles.active=local", PRACTICE_SITES).run(app -> {
+            SitePolicy policy = app.getBean(SitePolicy.class);
+            assertThat(policy.isPractice("http://localhost:8090")).isTrue();
+            for (String other : List.of("http://localhost", "http://localhost:8091", "https://localhost:8090", "https://example.com")) {
+                assertThat(policy.isPractice(other)).isFalse();
+            }
+        });
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "prod", "dev,test", "localhost"})
     @DisplayName("다른 프로필에서는 연습용 사이트를 설정해도 차단함")
@@ -88,6 +100,7 @@ class SitePolicyTest {
             assertThat(app.getBean(SitePolicyProperties.class).practiceOrigins()).hasSize(2);
             for (String url : List.of("http://192.168.0.10:8090", "http://localhost:8090")) {
                 assertThat(app.getBean(SitePolicy.class).isBlocked(SiteOrigin.parse(url).orElseThrow())).isTrue();
+                assertThat(app.getBean(SitePolicy.class).isPractice(url)).isFalse();
             }
         });
     }

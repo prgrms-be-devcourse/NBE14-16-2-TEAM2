@@ -121,7 +121,7 @@ public class BrowserCommandService {
             .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
         TaskRow task = taskRows.lockTask(owner.taskId()).orElseThrow();
         // 권한 행을 명령 행보다 먼저 잠금
-        boolean keepsScreen = task.needsResult()
+        boolean keepsScreen = !task.isEnded() // 반영 여부를 확인할 작업이어도 끝났으면 화면은 저장하지 않음
             && result.errorCode() != ResultErrorCode.SITE_NOT_ALLOWED
             && result.screen() != null
             && Objects.equals(owner.siteOrigin(), SiteOrigin.of(result.screen().url())) // 거절한 호출에는 사이트가 없을 수 있음
