@@ -13,8 +13,8 @@ B가 상태/승인/DB/queue 원본을 소유. A는 ask로 의도와 결과를 �
 | GET /api/tasks/{taskId}?after | 상태/메시지 다시 조회; 409 시 최신 조회 |
 | POST /api/tasks/{taskId}/messages | 유효 pendingMessageId 카드 답변만, 중복 방지 |
 | POST /api/tasks/{taskId}/approval | body decision APPROVE/REJECT, planVersion 양의 정수, reason nullable 최대500; response taskId,status(APPROVED/REJECTED) |
-| POST /api/tasks/{taskId}/cancel | 원자 취소, 동일 키 replay |
-| POST /api/tasks/{taskId}/resume | 지정 기기에 대해 AWAITING_APP만 재개; 중복 이벤트 1회 |
+| POST /api/tasks/{taskId}/cancel | 원자 취소, 동일 키 replay. [응답](#취소와-재개-130-후보-q13) |
+| POST /api/tasks/{taskId}/resume | 지정 기기에 대해 AWAITING_APP만 재개; 중복 이벤트 1회. [응답](#취소와-재개-130-후보-q13) |
 
 새로운 요청·답변·취소·재개·등록의 구체 body/응답/오류는 기존 Notion endpoint 상세의 원본을 그대로 읽고 구현한다. 본 계약은 확인하지 않은 DTO를 가정해 복제하지 않는다. 공통 충돌 HTTP 409, stale 버전 전용 code는 Notion 기존 code를 사용(없으면 PLAN_VERSION_MISMATCH). 세부 명세와 계약을 먼저 조정.
 
@@ -45,6 +45,60 @@ Terminal = COMPLETED, REJECTED, CANCELED, EXPIRED, FAILED. 되살리지 않는�
 - 미확인 실행에는 reconciliationRequired=true 후 읽기 확인. CANCELED에서 확인이 필요할 때만 Notion activeTasks에 CANCELED를 포함; 신규 쓰기 발행 및 상태 되살리기는 금지. 해당 사이트 권한이 철회됐거나 24시간 경과한 EXPIRED 상태 등 자동 확인 불가하면 TEXT로 외부 반영 여부 불명을 남기고 사용자가 직접 확인. 알 수 없는 상태를 RESULT의 DONE 또는 FAILED로 추측하지 않는다. 확인되지 않은 결과를 표시하는 UI 별도 상태 추가 없이 TEXT와 reconciliationRequired 사용.
 - 승인 실행 권한이 있는 경우에도 B가 task·user·device·최신 승인·권한·expiresAt·version 재검증. DB is_write CHECK는 planned_action_id 존재만 검증한다. 같은 plan에 승인 여러 번 와도 큐는 한 번. 승인 전 쓰기 불가능.
 
+## 취소와 재개 (1.3.0 후보, Q13)
+
+본문, 상태 코드, 오류 코드는 Notion 원문 [작업 취소](https://app.notion.com/p/43f6caa1398381c4ba2df1ba22f984f4), [작업 이어서 하기](https://app.notion.com/p/43f6caa139838154afcadc40b66490c4)를 2026-12-25에 읽고 옮겼다. 새로 만든 필드나 코드는 없다. 원문에 없는 부분은 `미확정`으로 적는다.
+
+| | 취소 | 재개 |
+|---|---|---|
+| 헤더 | Bearer, Idempotency-Key 필수. Device-Id 없음 | Bearer, Device-Id 필수. Idempotency-Key 없음 |
+| 요청 본문 | 없음 | 없음 |
+| 성공 | 200 취소 완료 | 202 재개함, 200 이미 진행 중(지금 상태를 돌려줌) |
+| 성공 본문 | taskId, status=CANCELED, reconciliationRequired | taskId, status, reconciliationRequired |
+| 400 | COMMON_INVALID_INPUT(키 누락) | COMMON_INVALID_INPUT(Device-Id 누락), DEVICE_NOT_REGISTERED |
+| 401, 404 | COMMON_UNAUTHORIZED, COMMON_NOT_FOUND(다른 사용자의 작업 포함) | 같음 |
+| 409 | INVALID_STATE(이미 끝난 작업), IDEMPOTENCY_CONFLICT | DEVICE_MISMATCH(다른 폰에서 시작한 작업), INVALID_STATE(답변·승인 대기, 이미 끝난 작업) |
+
+**취소**
+
+- 취소, 제안 취소, 명령 취소, 안내 메시지, receipt를 함께 커밋한다. PENDING 명령은 CANCELED로 바꾸고, SENT 명령은 확인 근거이므로 그대로 두되 다시 전달하지 않는다.
+- reconciliationRequired는 전달한 쓰기의 반영 여부를 알 수 없으면 true다. claim과 동시에 오면 작업 행 잠금 순서대로 처리한다. 취소가 먼저면 전달하지 않고, claim이 먼저면 전달한 것으로 본다.
+- 같은 키로 다시 보내면 그사이 확인이 끝났더라도 **처음 응답의 reconciliationRequired를 그대로** 돌려준다([최초 응답 저장](#최초-응답-저장-130-후보-q13)). 지금 상태는 대화 조회로 확인한다. 다른 키로 다시 취소하면 409 INVALID_STATE.
+
+**재개**
+
+- 지정 기기가 없는 작업이면 요청한 폰으로 정한다(Notion). 이미 지정된 기기는 바꾸지 않는다.
+- 같은 재개가 여러 번 와도 큐 등록은 한 번이고, 나중 요청은 200을 받는다.
+- 24시간 기한이 지났으면 만료 처리가 아직 돌지 않았더라도 재개하지 않는다. 이때의 응답 코드는 Notion에 없어 `미확정`이다.
+
+재개한 뒤의 상태는 위에서부터 처음 맞는 줄을 따른다.
+
+| 조건 | 다음 상태 | 쓰기 |
+|---|---|---|
+| 반영 여부를 모르는 쓰기가 있음 | EXECUTING, reconciliationRequired=true | 금지. 읽기로 먼저 확인 |
+| 승인이 유효함 | EXECUTING | 기존 승인으로 가능. 화면·대상 검사는 02 그대로 |
+| 그 밖 | PLANNING | 새 승인 필요 |
+
+반영 여부를 모르는 쓰기에는 결과가 없거나 RESULT_UNKNOWN인 쓰기와, DONE이지만 아직 읽어서 확인하지 않은 제출 CLICK이 들어간다. 취소와 만료에서도 같은 기준을 쓴다.
+
+승인이 유효하다는 것은 최신 planVersion이 승인됐고, 그 뒤 다른 카드나 답변으로 폐기되지 않았으며, 아직 쓰이지 않았다는 뜻이다. 제안의 상태가 APPROVED라는 것만으로 판단하지 않는다. 그 승인으로 만든 명령 중 아래가 하나라도 있으면 이미 쓰인 승인이다.
+
+- 제출 CLICK이 DONE
+- 만료된 쓰기. 전달하지 않은 것도 포함
+- ELEMENT_NOT_FOUND, PAGE_LOAD_FAILED가 아닌 코드로 실패한 쓰기
+
+## 반영 확인 (1.3.0 후보, Q15)
+
+- 외부에 반영됐다는 판정은 서버가 검증한 읽기 결과로만 한다. CLICK의 DONE, 늦은 결과, 사용자의 답만으로 작업을 완료하지 않는다. CLICK이 DONE이면 이어서 읽어 확인한다. 늦은 결과는 제출했을 가능성이 있는지 판단하는 데 쓴다.
+
+| 확인 결과 | 활성 작업 | CANCELED 작업 |
+|---|---|---|
+| 읽기로 반영을 확인함 | RESULT(DONE), COMPLETED | TEXT로 알리고 표시만 해제. 상태는 그대로 |
+| 근거가 부족하거나 읽을 수 없음 | reconciliationRequired 유지, QUESTION으로 사용자에게 확인 요청(Jira 41) | 표시를 유지하고 TEXT로 직접 확인 안내 |
+
+- 사용자가 "반영됐다" 또는 "안 됐다"고 답해도 자동으로 완료하거나 다시 제출하지 않는다. 답은 대화에 남기고 reconciliationRequired는 유지한다. 그 뒤 작업을 어떤 상태로 끝낼지는 `미확정`이다.
+- 사이트 허용을 해제한 뒤에는 확인용 읽기도 하지 않고 TEXT로 직접 확인을 안내한다. 실행 중이거나 결과를 확인하는 작업이 있으면 해제를 409 EXECUTION_IN_PROGRESS로 막는 현행 동작은 바꾸지 않는다([Q16](open-questions.md#q16-결과를-확인하는-동안의-사이트-허용-해제)).
+
 ## 승인 스냅샷·카드
 
 Notion 메시지: id, taskId, role=USER/AGENT, type=TEXT/QUESTION/SITE_PERMISSION/PLAN/HANDOFF/RESULT, content, payload(TEXT null), createdAt.
@@ -70,6 +124,20 @@ B는 승인 당시의 구조/target(actionUrl,method,contextLabel) 및 PLAN refe
 
 B는 command_receipts에 userId+requestKey unique, method/endpoint/target/device(해당시)/정규화 body hash를 저장하고 상태 변경·메시지·queue 등록·receipt를 원자화한다. 같은 key로 retry하면 최초 HTTP status와 body를 그대로, 다른 hash는 409. 승인은 서로 다른 key로 중복돼도 상태 전이 한 번.
 기존 receipt에 response body 컬럼이 없으므로 immutable DTO로 정확히 재구성할 수 있음을 테스트하고, 그렇지 않으면 다음 합의된 migration으로 response snapshot을 추가한다(이 계약 PR에는 DB 변경 없음). 보안 정보나 불필요한 화면 자료는 receipt에 넣지 않는다. 타 사용자 결과 노출 금지. 보존/정리 정책은 TTL과 앱 retry 범위를 고려해 구현 티켓에서 확인하고 합의.
+
+### 최초 응답 저장 (1.3.0 후보, Q13)
+
+같은 키에는 최초 응답을 그대로 돌려준다(Jira 22). 취소 응답의 reconciliationRequired는 나중에 바뀌므로 작업의 지금 상태에서 다시 만들지 않고, 처음 응답을 receipt에 저장한다. **B 내부 저장 방식의 후보이며 HTTP 형식은 바뀌지 않는다.**
+
+- **저장 구조:** `command_receipts`에 `response_body JSON NULL` 하나를 새 migration으로 추가한다. `response_code`와 본문을 함께 돌려준다. 응답 정보를 `result_type`에 넣지 않는다. `result_type`과 `result_id`는 ERD대로 결과의 종류와 ID다.
+- **같은 응답의 기준:** 상태 코드와 JSON의 값이 같으면 같은 응답이다. 키의 순서와 공백은 비교하지 않는다.
+- **저장할 값:** 응답 DTO에 있는 `taskId`, `status`, `reconciliationRequired`만 넣는다. 다른 필드가 필요한 API가 생기면 그때 이 목록을 늘린다. 요청 원문, 입력값, 화면, 토큰, 메시지는 넣지 않는다.
+- **바꾸지 않음:** 한 번 저장한 응답은 확인이 끝나거나 작업이 만료돼도 고치지 않는다. 오류 응답도 저장할지는 `미확정`이다. 지금 22번의 코드는 저장하지 않는다.
+- **동시 요청:** 같은 키가 함께 오면 한 요청만 커밋된다. 나머지는 rollback된 뒤 저장된 최초 응답을 읽는다. 내용이 다르면 409 IDEMPOTENCY_CONFLICT.
+- **rollback:** 상태 변경, 메시지, 큐, receipt와 본문을 함께 커밋한다. 본문을 저장하지 못하면 모두 rollback하고, 다음 요청을 처음 요청으로 처리한다.
+- **새 기록:** 작업 생성, 답변, 승인·거절, 취소 모두 본문을 반드시 저장한다. 요청 해시와 키의 의미는 바꾸지 않는다.
+- **본문 없는 옛 기록:** 22번이 지금 형식(`result_type`에 작업 상태를 저장)으로 먼저 병합됐을 때만 생긴다. 그때 만들어진 작업 생성·답변·승인·거절 기록만 그 값으로 응답을 다시 만든다. 취소 기록에 본문이 없으면 추측해서 만들지 않는다. 22번을 병합하기 전에 이 컬럼을 넣으면 이 규칙은 필요 없다.
+- **진행 상태:** 22번에 `response_body`를 넣는 보완은 따로 승인되어 진행 중이다. 구현이 끝나거나 migration이 확정된 것은 아니다.
 
 ## 테스트
 

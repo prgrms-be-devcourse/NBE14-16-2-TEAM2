@@ -1,17 +1,19 @@
 # HEDGE V2 공통 인터페이스 계약
 
-Version: **1.2.0** · HEDGEV2-58, HEDGEV2-4 · 2026-12-24
+Version: **1.3.0 후보** · 현행 기준은 1.2.0 · HEDGEV2-63 · 2026-12-25
 
 > 1.0.0은 develop에 병합된 커밋 `1d212b1`부터, 1.1.0은 커밋 `e02d5d1`부터, 1.2.0은 develop에 병합된 커밋부터 팀 공통 기준으로 적용한다([확인할 안건 Q1](open-questions.md)). 구현 완료를 의미하지 않으며, 아직 확인하지 않은 항목은 [남은 확인](#남은-확인)에 있다.
+>
+> **1.3.0은 팀 승인 전 후보다.** 본문에서 `1.3.0 후보`로 표시한 절과 안건 Q13~Q21은 확정된 규칙으로 구현하지 않는다. 팀이 동의한 절만 표시를 지우고 병합하며, 표시가 남은 절은 병합된 뒤에도 후보다.
 
 ## 먼저 읽을 파일
 
 | 담당 | 읽을 계약 | 작업 |
 |---|---|---|
-| A 에이전트 | [01-worker.md](01-worker.md), [03-task-approval.md](03-task-approval.md) | HEDGEV2-12, 13, 16 |
-| B 작업·승인 | 세 계약 모두 | HEDGEV2-17~22, 40, 41 |
+| A 에이전트 | [01-worker.md](01-worker.md), [03-task-approval.md](03-task-approval.md), [04-notification.md](04-notification.md)의 브리핑과 기기 | HEDGEV2-12, 13, 16, 37 |
+| B 작업·승인 | 네 계약 모두 | HEDGEV2-17~22, 40~43 |
 | C 웹페이지 | [02-browser.md](02-browser.md), 01의 PageReader | HEDGEV2-24~27 |
-| D 앱 | [02-browser.md](02-browser.md), [03-task-approval.md](03-task-approval.md) | HEDGEV2-28~30, 32, 49 |
+| D 앱 | [02-browser.md](02-browser.md), [03-task-approval.md](03-task-approval.md), [04-notification.md](04-notification.md)의 푸시 | HEDGEV2-28~30, 32, 49, 52 |
 | 모두 | [fixtures.json](fixtures.json), [검증·변경 절차](#검증과-변경) | HEDGEV2-33, 55 |
 | 모두 | [확인할 안건](open-questions.md): 파트 사이에 물어볼 것과 결정 | 작업을 시작할 때마다 |
 
@@ -36,9 +38,19 @@ Version: **1.2.0** · HEDGEV2-58, HEDGEV2-4 · 2026-12-24
 
 | 버전 | 바뀐 내용 |
 |---|---|
+| 1.3.0 후보 | HEDGEV2-63. Sprint 2(HEDGEV2-40~43)의 [Q13~Q21](open-questions.md#sprint-2-후보-q13q21). 취소·재개 응답을 Notion 원문에서 옮김. 서버의 30초 만료 처리, 재개할 때의 상태, 취소한 뒤 확인용 읽기, 최초 응답 저장, 브리핑과 푸시 규격 추가. 기존 필드, 브라우저 `errorCode` 8종, 상태 12개, 1.2.0 예제는 그대로임. HTTP 오류 코드 `DEVICE_MISMATCH`는 Notion에 있던 것을 옮김 |
 | 1.2.0 | [Q11, Q12](open-questions.md#q11-명령이-실패했을-때-c와-d가-답할-코드)의 결정 반영. 실행했는지 알 수 없는 실패의 코드, 화면 비교의 담당, `SCREEN_CHANGED`와 `ELEMENT_NOT_FOUND`의 구분, `expectedTarget`이 없는 제출의 처리를 정함. 필드와 오류 코드의 종류는 그대로임 |
 | 1.1.0 | [확인할 안건](open-questions.md)의 결정 반영. `screen.items`, INPUT의 `label`, 오류 코드 `COMMAND_EXPIRED` 추가. CLICK 결과와 검사 분담, `contextLabel`과 화면 글의 형식, HANDOFF로 바꾸는 조건을 정함 |
 | 1.0.0 | 첫 계약 |
+
+### 1.3.0 후보의 호환 범위
+
+| 구분 | 그대로인 것 | 늘거나 좁아진 것 |
+|---|---|---|
+| 기술적 | 기존 HTTP 필드, 브라우저 `errorCode` 8종, 상태 12개, 1.2.0 예제와 1.2.0 검사기의 통과 | fixture에 `sprint2` 추가. 계약에 없던 취소·재개 응답을 Notion에서 옮김. 최초 응답을 저장할 DB 컬럼이 필요함(이 PR에는 migration 없음) |
+| 의미적 | 만료된 쓰기의 재실행 금지, 승인 규칙, 끝난 작업의 불변, D05의 최초 응답 보존 | B도 `COMMAND_EXPIRED`를 저장함(A 확인 필요). 취소한 뒤 확인용 읽기를 READ 한 번으로 좁힘. 최초 응답을 DB에 저장하는 방법을 정함 |
+
+이미 병합된 코드가 새 규칙을 어기게 되는 것은 확인되지 않았다. 병합 전인 18, 20, 22의 코드와 다른 점은 Q13, Q14에 있다. 기존 요청의 응답이 바뀌는 사이트 허용 해제 변경안(Q16)은 넣지 않았다.
 
 ## 검증과 변경
 
@@ -59,4 +71,6 @@ Version: **1.2.0** · HEDGEV2-58, HEDGEV2-4 · 2026-12-24
 - [ ] 02의 신규 metadata 및 HTTP 상태, 03의 PLAN 대상 표시와 Notion 변경 반영(B/C/D)
 - [ ] 승인/취소/불확실 결과의 상태·카드 동작 확인(A/B/D)
 - [ ] fixture 검증과 기존 CI, 팀 리뷰
+- [ ] 1.3.0 후보의 Q13~Q21에 대한 확인할 파트의 답(A/B/C/D)
+- [x] Jira HEDGEV2-22, 40~43의 요구사항과 1.3.0 후보 대조(B). 총괄이 원문에서 확인해 전달한 내용 기준
 - [ ] 12/24 브라우저 PoC 결과로 브라우저 방식 계속 사용 확인(전원). 공식 API 방식으로 전환하면 02의 범위를 재검토하고 상태/승인 계약을 유지한다.

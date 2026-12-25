@@ -44,4 +44,43 @@ B가 browser result의 추가 제출 대상 metadata를 검증·저장한 후 �
 4. 실행할 queue key는 taskId+내부 실행 세대(event version/ID)로 구분한다. 동일 이벤트는 한 번만 진행. 실행 중 같은 job ID 재등록으로 다음 실행이 유실되지 않는지 실제 db-scheduler 테스트를 한다. 유한 lease 및 장애 회수 시 pending 명령·결과를 먼저 조회.
 5. batch INPUT 명령 사이에는 새 screenCommandId 및 대상/구조를 다시 검증한다. 첫 실패에서 추가 쓰기 금지. 취소/거절 후 재개 없음. 완료되지 않은 tool을 성공한 history로 저장하지 않는다.
 
+## 앱이 응답하지 않을 때와 재개 (1.3.0 후보, HEDGEV2-40·41)
+
+**B 내부 구현 후보이며 HTTP 계약이 아니다.** 밖에서 보이는 규칙은 [02의 만료 처리](02-browser.md#서버의-30초-만료-처리-130-후보-q17)와 [03의 취소와 재개](03-task-approval.md#취소와-재개-130-후보-q13)에 있고, 여기에는 그것을 지키는 방법만 적는다.
+
+상태는 40의 `TaskStateService`만 바꾼다. 반환 타입은 기존 `EventOutcome`(ACCEPTED, STALE, ENDED, NOT_ALLOWED)을 쓴다.
+
+```java
+EventOutcome awaitApp(long taskId, boolean outcomeUnknown);
+EventOutcome resumeFromApp(long taskId, long deviceId);
+EventOutcome confirmOutcome(long taskId);
+```
+
+| 메서드 | 호출자 | 바꾸는 것 | version | 큐 |
+|---|---|---|---|---|
+| awaitApp | 41 | PLANNING/APPROVED/EXECUTING → AWAITING_APP, 기한 24시간. outcomeUnknown이면 reconciliationRequired=true | +1 | 없음 |
+| resumeFromApp | 40 | 기한이 남은 AWAITING_APP → [03의 표](03-task-approval.md#취소와-재개-130-후보-q13)에 따른 상태 | +1 | 1회 |
+| confirmOutcome | 41 | 끝난 작업의 reconciliationRequired만 해제 | 그대로 | 없음 |
+
+- **트랜잭션:** 호출자의 트랜잭션에 참여하고 작업 행을 잠근 뒤 다시 읽는다. 잠금 순서는 기존대로 devices → tasks → 그 밖의 행 → users. ACCEPTED가 아니면 아무것도 바꾸지 않는다.
+- **결과 불명의 판정:** 서버가 저장된 명령과 결과로 판정한다. 모델, 앱, 사용자의 답이 정하지 않는다. `resumeFromApp`은 재개하는 순간 다시 판정해 그사이 온 늦은 결과를 반영한다.
+- **confirmOutcome:** [03의 반영 확인](03-task-approval.md#반영-확인-130-후보-q15)에서 정한 근거가 있을 때만 호출한다.
+- **HTTP로 옮기기:** 소유자와 지정 기기는 40의 서비스가 먼저 확인한다. STALE만으로는 실행 중(200)과 답변 대기(409)를 구분할 수 없으므로 잠근 상태에서 읽은 상태로 나눈다.
+- **기존 `resume()`의 조건은 넓히지 않는다.** 모든 명령 결과가 이 메서드를 부르므로, 넓히면 늦은 결과가 AWAITING_APP을 깨운다.
+- **만료 한 건의 처리:** 41은 작업마다 트랜잭션 하나로 작업 잠금 → 명령 다시 읽기 → `timeout(id, errorCode, now)` → `awaitApp` → 알림 요청을 함께 커밋한다. `timeout`은 PENDING/SENT이고 기한이 지난 명령만 바꾸며, 바꾼 행이 없으면 아무것도 하지 않는다. 다음 입력 명령을 발행할 때 tasks.version이 오르지 않으므로 version만 비교해 판단하지 않는다.
+- **늦은 결과와 history:** 만료된 명령의 늦은 화면은 확인 근거로만 남기고 `LoopInput.history`에 넣지 않는다.
+- **정체 방지:** 결과 불명으로 멈춘 PLANNING/EXECUTING 작업에 미완료 명령, 큐, 기한이 모두 없으면 영원히 남는다. Jira 41의 "확인할 수 없으면 사용자에게 질문"에 따라, 새 상태를 만들지 않고 기존 QUESTION 카드로 AWAITING_INPUT(24시간)에 보내는 것을 후보로 둔다([Q15](open-questions.md#q15-결과를-알-수-없을-때의-판정과-종료)).
+
+### 파일 소유권 계획
+
+구현할 때의 계획이다. 18 → 20 → 22가 develop에 병합된 뒤 시작한다.
+
+| 티켓 | 파일 |
+|---|---|
+| 40 | `Task`, `TaskStateService`, `TaskControlService`, 취소·재개 Controller와 DTO |
+| 41 | `BrowserCommand`, `BrowserCommandRepository`, `CommandExpiryService`, `CommandRecoveryService`, `TaskExpiryService`, `TaskRunService`, `CommandHistory` |
+| 42 | briefing 패키지, `TaskType`, `TaskSource` |
+| 43 | notification 패키지, `TaskNotificationPort` |
+| 조율 | `QueueJobs`는 통합 담당, `DeviceRepository`는 A, receipt의 `CommandType`은 22가 병합된 뒤 |
+
 관련 테스트: HEDGEV2-12/13/16: 도구·fake loop·20회 제한; -17/18/19: commit rollback, 동시 enqueue/claim, stale version, 루프 반환, 승인값만 사용, worker 재시작.
