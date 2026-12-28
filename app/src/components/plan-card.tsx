@@ -15,7 +15,6 @@ type PlanCardProps = {
 };
 
 // 승인 카드. 승인하기 전에 어디에 무엇을 제출하는지 보여 줌
-// TODO 빈칸 2-1: 아래 괄호 안의 isWaiting 옆에 onDecide를 추가해 꺼내기
 export function PlanCard({ content, payload, isWaiting, onDecide }: PlanCardProps) {
   const theme = useTheme();
   const buttonStyle = [

@@ -27,7 +27,7 @@ cp .env.example .env
 
 PC의 와이파이 IP는 macOS에서 `ipconfig getifaddr en0`, Windows에서 `ipconfig`로 확인합니다. 실제 폰에서 `localhost`는 PC가 아니라 폰 자신을 가리킵니다.
 
-앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 설정 탭의 **브라우저 열기**에서 신청서를 읽고 제출해 볼 수 있습니다.
+앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 레포 루트 `.env`의 `PRACTICE_SITE_ORIGINS`에도 같은 주소를 경로 없이 넣습니다. 설정 탭의 **브라우저 열기**로 연 화면이 서버의 명령을 받아 신청서를 읽고 제출합니다. `api`와 `worker`가 모두 켜져 있어야 합니다.
 
 **3. 앱 실행하기** (`app` 폴더에서)
 
@@ -55,7 +55,8 @@ npx expo start
 | `src/app` | 화면. 파일 이름이 주소가 됩니다. 화면이 아닌 코드는 두지 않습니다. |
 | `src/app/(tabs)` | 로그인한 뒤의 화면. 채팅, 사이트, 설정 |
 | `src/api` | 서버 요청 |
-| `src/browser` | 앱 안의 브라우저에서 화면을 읽고 조작하는 스크립트 |
+| `src/browser` | 서버의 명령을 받아 앱 안의 브라우저를 조작하고 결과를 보내는 코드 |
+| `src/device` | 이 폰의 등록과 기기 번호 |
 | `src/components` | 여러 화면에서 쓰는 부품 |
 | `src/constants`, `src/hooks` | 색과 간격, 밝은·어두운 화면 처리 |
 
