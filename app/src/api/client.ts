@@ -76,7 +76,11 @@ async function expireLogin(token: string) {
   if (getToken() !== token) {
     return;
   }
-  await clearToken();
+  try {
+    await clearToken();
+  } catch {
+    // 지우지 못해도 로그인 화면으로 이동. 남은 토큰은 다시 로그인할 때 새 토큰으로 바뀜
+  }
   // 위에 쌓인 화면을 먼저 닫음. 뒤로 가기로 로그인한 화면에 돌아오지 않게 하기 위함
   if (router.canDismiss()) {
     router.dismissAll();

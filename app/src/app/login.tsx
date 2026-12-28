@@ -8,6 +8,7 @@ import { saveToken } from '@/auth/token-store';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { clearDeviceId } from '@/device/device-store';
 import { useTheme } from '@/hooks/use-theme';
 
 // 로그인과 회원가입을 한 화면에서 전환
@@ -32,6 +33,7 @@ export default function LoginScreen() {
         setIsSignUp(false); // 이어서 하는 로그인이 실패해도 다시 가입하지 않게 함
       }
       const { accessToken } = await logIn(trimmedEmail, password);
+      await clearDeviceId(); // 이전 계정의 기기 번호. 새 번호는 채팅 화면이 열리면 받음
       saveToken(accessToken);
       router.replace('/chat'); // 로그인 화면을 교체하므로 뒤로 가기로 돌아오지 않음
     } catch (error) {

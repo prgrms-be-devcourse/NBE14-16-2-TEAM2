@@ -7,6 +7,7 @@ import { getHealth } from '@/api/health';
 import { ScreenPlaceholder } from '@/components/screen-placeholder';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import { getDeviceId } from '@/device/device-store';
 import { useTheme } from '@/hooks/use-theme';
 
 type CheckState =
@@ -45,7 +46,13 @@ export default function SettingsScreen() {
         <ThemedText>{isLoading ? '확인하는 중...' : '서버 연결 확인'}</ThemedText>
       </Pressable>
 
-      {check.type === 'success' && <ThemedText>✅ 서버에 연결됐어요.</ThemedText>}
+      {check.type === 'success' && (
+        <ThemedText style={styles.result}>
+          ✅ 서버에 연결됐어요.
+          {'\n'}
+          기기 번호: {getDeviceId() ?? '없음'}
+        </ThemedText>
+      )}
       {check.type === 'failure' && (
         <ThemedText style={styles.result}>
           ❌ {check.message}

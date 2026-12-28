@@ -1,8 +1,12 @@
 import { Tabs } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
+import { useDeviceRegistration } from '@/device/use-device-registration';
+
 // 로그인한 뒤의 화면 묶음. (tabs)는 폴더 구분용이며 주소에는 포함되지 않음
 export default function TabsLayout() {
+  useDeviceRegistration();
+
   return (
     <Tabs>
       <Tabs.Screen

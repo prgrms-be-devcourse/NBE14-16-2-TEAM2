@@ -27,7 +27,7 @@ cp .env.example .env
 
 PC의 와이파이 IP는 macOS에서 `ipconfig getifaddr en0`, Windows에서 `ipconfig`로 확인합니다. 실제 폰에서 `localhost`는 PC가 아니라 폰 자신을 가리킵니다.
 
-앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 설정 탭의 **브라우저 열기**에서 신청서를 읽고 제출해 볼 수 있습니다.
+앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 레포 루트 `.env`의 `PRACTICE_SITE_ORIGINS`에도 같은 주소를 경로 없이 넣습니다. 설정 탭의 **브라우저 열기**로 연 화면이 서버의 명령을 받아 신청서를 읽고 제출합니다. `api`와 `worker`가 모두 켜져 있어야 합니다.
 
 **3. 앱 실행하기** (`app` 폴더에서)
 
@@ -46,6 +46,7 @@ npx expo start
 - **QR 코드를 찍어도 열리지 않을 때:** 기기 사이의 통신을 막는 와이파이일 수 있습니다. PC를 폰의 핫스팟에 연결합니다.
 - **`APP_NETWORK_ERROR`가 나올 때:** API가 켜져 있는지, `.env`의 IP와 포트가 맞는지 확인합니다. 와이파이를 옮기면 IP가 바뀔 수 있습니다.
 - **`.env`나 코드를 바꿨는데 그대로일 때:** 터미널에서 `r`을 눌러 새로고침합니다. 그래도 그대로면 `npx expo start --clear`로 다시 켭니다.
+- **로컬 DB를 초기화한 뒤 입력이나 제출이 `RESULT_UNKNOWN`으로 끝날 때:** 명령 번호가 1부터 다시 시작해 폰에 남은 실행 기록과 겹친 것입니다. DB를 초기화하면 폰의 설정에서 Expo Go의 앱 데이터도 지우고 다시 로그인합니다.
 - **타입 검사에서 `global.css`를 찾지 못할 때:** `npx expo start`를 한 번 실행하면 필요한 파일(`expo-env.d.ts`)이 만들어집니다.
 
 ## 폴더
@@ -55,7 +56,8 @@ npx expo start
 | `src/app` | 화면. 파일 이름이 주소가 됩니다. 화면이 아닌 코드는 두지 않습니다. |
 | `src/app/(tabs)` | 로그인한 뒤의 화면. 채팅, 사이트, 설정 |
 | `src/api` | 서버 요청 |
-| `src/browser` | 앱 안의 브라우저에서 화면을 읽고 조작하는 스크립트 |
+| `src/browser` | 서버의 명령을 받아 앱 안의 브라우저를 조작하고 결과를 보내는 코드 |
+| `src/device` | 이 폰의 등록과 기기 번호 |
 | `src/components` | 여러 화면에서 쓰는 부품 |
 | `src/constants`, `src/hooks` | 색과 간격, 밝은·어두운 화면 처리 |
 
