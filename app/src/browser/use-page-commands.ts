@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebView, WebViewMessageEvent } from 'react-native-webview';
 import type { ShouldStartLoadRequest, WebViewNavigationEvent } from 'react-native-webview/lib/WebViewTypes';
 
-import { checkCommand, type CommandPermission, type ExecutionResult } from '@/browser/check-command';
+import { checkBeforeRun, type CommandPermission, type ExecutionResult } from '@/browser/check-command';
 import { runOnce, unclearFailure } from '@/browser/command-record';
 import { commandRecords } from '@/browser/command-store';
+import { openNext, type OpenPage } from '@/browser/open-page';
 import {
   buildPageScript,
   type Command,
@@ -57,7 +58,7 @@ export function usePageCommands() {
     url: '',
   });
   // 열린 페이지. OPEN을 받기 전에는 null. 저절로 열면 제출한 뒤의 확인용 READ가 빈 신청서를 읽을 수 있음
-  const [page, setPage] = useState<{ id: number; url: string } | null>(null);
+  const [page, setPage] = useState<OpenPage | null>(null);
 
   // 기다리는 명령을 꺼내고 자리를 비움. 답이 두 번 와도 한 번만 처리됨
   const takePending = useCallback(() => {
@@ -187,17 +188,17 @@ export function usePageCommands() {
   // 새 WebView로 열어 앞 페이지의 이벤트와 섞이지 않게 함
   const openAndRead = useCallback(
     async (command: Command, url: string, deadline: number): Promise<ExecutionResult> => {
-      const id = loadRef.current.startCount + 1;
+      const minStartCount = loadRef.current.startCount + 1;
       loadRef.current = {
         ...loadRef.current,
-        requestedCount: id,
+        requestedCount: minStartCount,
         isLoading: true,
         hasFailed: false,
         changedAt: Date.now(),
         url,
       };
-      setPage({ id, url });
-      if (!(await waitUntilSettled(id, deadline))) {
+      setPage((previous) => openNext(previous, url));
+      if (!(await waitUntilSettled(minStartCount, deadline))) {
         return unclearFailure(command);
       }
       return requireScreen(command, await readAfter(command, deadline));
@@ -248,17 +249,15 @@ export function usePageCommands() {
         Date.parse(command.expiresAt) - SEND_MARGIN_MS,
         Date.now() + MIN_RUN_MS,
       );
-      // 페이지가 다 열리기를 먼저 기다리고, 승인과 기한은 실행 직전에 확인
-      // 시작하기 전의 실패라 쓰기여도 반영되지 않은 것이 확실함
-      const check = async () => {
-        const isPageReady =
-          command.type === 'OPEN' ||
-          (webViewRef.current !== null && (await waitUntilSettled(0, deadline)));
-        return (
-          checkCommand(command, await getPermission(), Date.now()) ??
-          (isPageReady ? null : 'PAGE_LOAD_FAILED')
-        );
-      };
+      const hasPage = () => webViewRef.current !== null;
+      const check = () =>
+        checkBeforeRun(command, {
+          waitForPage: async () => hasPage() && (await waitUntilSettled(0, deadline)),
+          getPermission,
+          hasPage,
+          deadline,
+          now: Date.now,
+        });
       const run = async () => {
         try {
           if (!isPageCommand(command)) {

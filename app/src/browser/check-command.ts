@@ -18,6 +18,36 @@ export type CommandPermission = {
   allowedOrigins: string[]; // 사용자가 허용한 사이트
 };
 
+// 쓰기를 시작하는 데 필요한 시간. 누르고, 화면이 멈추기를 기다리고, 다시 읽을 시간
+const MIN_WRITE_MS = 4_000;
+
+type RunConditions = {
+  waitForPage: () => Promise<boolean>; // 페이지가 다 열렸는지
+  getPermission: () => Promise<CommandPermission>;
+  hasPage: () => boolean; // 브라우저 화면이 아직 열려 있는지
+  deadline: number; // 실행을 끝내야 하는 시각
+  now: () => number;
+};
+
+// 실행 직전의 확인. 문제가 있으면 실패 코드, 없으면 null
+// 승인을 조회하는 동안 화면이 닫히거나 시간이 지날 수 있으므로, 화면과 남은 시간은 조회한 뒤에 확인
+// 아직 시작하지 않았으므로 쓰기여도 RESULT_UNKNOWN이 아니라 PAGE_LOAD_FAILED
+export async function checkBeforeRun(
+  command: Command,
+  { waitForPage, getPermission, hasPage, deadline, now }: RunConditions,
+): Promise<CommandErrorCode | null> {
+  const needsPage = command.type !== 'OPEN';
+  const isPageReady = !needsPage || (await waitForPage());
+  const errorCode = checkCommand(command, await getPermission(), now());
+  if (errorCode) {
+    return errorCode;
+  }
+  if (!isPageReady || (needsPage && !hasPage())) {
+    return 'PAGE_LOAD_FAILED';
+  }
+  return command.isWrite && deadline - now() < MIN_WRITE_MS ? 'PAGE_LOAD_FAILED' : null;
+}
+
 // 명령을 실행해도 되는지 확인. 문제가 있으면 실패 코드, 없으면 null
 export function checkCommand(
   command: Command,

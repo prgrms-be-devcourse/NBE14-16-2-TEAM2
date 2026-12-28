@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadTs } from '../../scripts/load-ts.mjs';
 
-const { checkCommand } = await loadTs(new URL('./check-command.ts', import.meta.url));
+const { checkBeforeRun, checkCommand } = await loadTs(new URL('./check-command.ts', import.meta.url));
 
 const NOW = Date.parse('2026-12-28T12:00:00+09:00');
 const SITE = 'http://localhost:8090';
@@ -60,3 +60,47 @@ for (const [name, command, permission, expected] of CASES) {
     assert.equal(checkCommand(command, permission, NOW), expected);
   });
 }
+
+// 승인을 조회하는 동안 시간이 지나거나 화면이 닫히는 상황을 만듦
+function runCheck(command, { lookupMs = 0, closes = false, isPageReady = true, deadline = NOW + 9_000 } = {}) {
+  let now = NOW;
+  let isOpen = true;
+  return checkBeforeRun(command, {
+    waitForPage: async () => isPageReady,
+    getPermission: async () => {
+      now += lookupMs;
+      isOpen = !closes;
+      return PERMISSION;
+    },
+    hasPage: () => isOpen,
+    deadline,
+    now: () => now,
+  });
+}
+
+test('실행 직전: 화면이 열려 있고 시간이 남았으면 실행', async () => {
+  assert.equal(await runCheck(SUBMIT), null);
+  assert.equal(await runCheck(READ), null);
+});
+
+test('실행 직전: 승인을 조회하느라 시간이 모자라면 쓰기를 시작하지 않음', async () => {
+  assert.equal(await runCheck(SUBMIT, { lookupMs: 5_000 }), null); // 4초 남음
+  assert.equal(await runCheck(SUBMIT, { lookupMs: 5_001 }), 'PAGE_LOAD_FAILED');
+  assert.equal(await runCheck(INPUT, { lookupMs: 10_000 }), 'PAGE_LOAD_FAILED'); // 기한 전이지만 끝낼 시각이 지남
+});
+
+test('실행 직전: 승인을 조회하는 동안 화면이 닫히면 시작하지 않음', async () => {
+  assert.equal(await runCheck(SUBMIT, { closes: true }), 'PAGE_LOAD_FAILED');
+  assert.equal(await runCheck(READ, { closes: true }), 'PAGE_LOAD_FAILED');
+});
+
+test('실행 직전: 페이지가 열리지 않았으면 시작하지 않음. 여는 명령은 페이지가 없어도 됨', async () => {
+  assert.equal(await runCheck(SUBMIT, { isPageReady: false }), 'PAGE_LOAD_FAILED');
+  const open = { ...READ, type: 'OPEN', url: `${SITE}/meetup/apply` };
+  assert.equal(await runCheck(open, { isPageReady: false, closes: true }), null);
+});
+
+test('실행 직전: 기한이 지났거나 승인하지 않았으면 그 이유로 답함', async () => {
+  assert.equal(await runCheck(SUBMIT, { lookupMs: 30_000, closes: true }), 'COMMAND_EXPIRED');
+  assert.equal(await runCheck({ ...SUBMIT, planVersion: 1 }, { closes: true }), 'NOT_APPROVED');
+});
