@@ -3,6 +3,7 @@ package com.hedge.task;
 import com.hedge.agent.tool.AskCall;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.IntStream;
 
 // 사용자의 답을 기다리는 카드. 승인 카드(PLAN)는 여기서 만들지 않음
@@ -30,5 +31,20 @@ public record Card(MessageType type, String content, Map<String, Object> payload
         if (type == MessageType.TEXT || type == MessageType.PLAN || type == MessageType.RESULT) {
             throw new IllegalArgumentException("답을 기다리는 카드가 아닙니다: " + type);
         }
+    }
+
+    // 저장된 카드에서만 사용. 새로 만든 카드의 선택지는 아직 Map이 아님
+    Optional<String> findOptionLabel(String optionId) {
+        return options().stream().filter(option -> option.get("id").equals(optionId))
+            .map(option -> (String) option.get("label")).findFirst();
+    }
+
+    List<String> optionLabels() {
+        return options().stream().map(option -> (String) option.get("label")).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> options() {
+        return (List<Map<String, Object>>) payload.get("options");
     }
 }

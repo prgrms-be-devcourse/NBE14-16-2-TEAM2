@@ -12,5 +12,7 @@ interface TaskMessageRepository extends JpaRepository<TaskMessage, Long> {
 
     List<TaskMessage> findByUserIdAndIdGreaterThanOrderByIdAsc(Long userId, Long after, Limit limit);
 
+    List<TaskMessage> findByTaskIdAndIdGreaterThanOrderById(Long taskId, Long after);
+
     List<TaskMessage> findByTaskIdAndRole(Long taskId, MessageRole role);
 }

@@ -36,6 +36,20 @@ public class ConversationService {
             findActiveTasks(userId));
     }
 
+    // after보다 새로운 메시지만. null이면 전체. 다른 사용자의 작업은 없는 작업과 같음
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public TaskDetail findTask(Long userId, Long taskId, Long after) {
+        Task task = taskRepository.findByIdAndUserId(taskId, userId)
+            .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+        List<Message> messages = messageRepository
+            .findByTaskIdAndIdGreaterThanOrderById(taskId, after == null ? 0L : after).stream()
+            .map(this::toMessage).toList();
+        return new TaskDetail(
+            task.getId(), task.getStatus(), task.getSource(), findPlanVersions(List.of(task)).get(taskId),
+            task.getPendingMessageId(), task.getExpiresAt(), task.isReconciliationRequired(), task.getFailReason(),
+            messages);
+    }
+
     private List<TaskMessage> findMessages(Long userId, Long before, Long after, Limit limit) {
         if (after != null) {
             return messageRepository.findByUserIdAndIdGreaterThanOrderByIdAsc(userId, after, limit);
@@ -50,14 +64,20 @@ public class ConversationService {
         if (tasks.isEmpty()) {
             return List.of();
         }
-        Map<Long, Integer> planVersions = new HashMap<>();
-        plannedActionRepository.findCurrent(tasks.stream().map(Task::getId).toList())
-            .forEach(plan -> planVersions.put(plan.getTaskId(), plan.getPlanVersion()));
+        Map<Long, Integer> planVersions = findPlanVersions(tasks);
         return tasks.stream()
             .map(task -> new ActiveTask(
                 task.getId(), task.getStatus(), planVersions.get(task.getId()), task.getPendingMessageId(),
                 task.getExpiresAt(), task.isReconciliationRequired()))
             .toList();
+    }
+
+    // 작업마다 아직 유효한 제안의 버전
+    private Map<Long, Integer> findPlanVersions(List<Task> tasks) {
+        Map<Long, Integer> planVersions = new HashMap<>();
+        plannedActionRepository.findCurrent(tasks.stream().map(Task::getId).toList())
+            .forEach(plan -> planVersions.put(plan.getTaskId(), plan.getPlanVersion()));
+        return planVersions;
     }
 
     private Message toMessage(TaskMessage message) {
