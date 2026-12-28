@@ -48,12 +48,13 @@ B가 browser result의 추가 제출 대상 metadata를 검증·저장한 후 �
 
 **B 내부 구현 후보이며 HTTP 계약이 아니다.** 밖에서 보이는 규칙은 [02의 만료 처리](02-browser.md#서버의-30초-만료-처리-130-후보-q17)와 [03의 취소와 재개](03-task-approval.md#취소와-재개-130-후보-q13)에 있고, 여기에는 그것을 지키는 방법만 적는다.
 
-상태는 40의 `TaskStateService`만 바꾼다. 반환 타입은 기존 `EventOutcome`(ACCEPTED, STALE, ENDED, NOT_ALLOWED)을 쓴다.
+상태는 40의 `TaskStateService`만 바꾼다. 반환 타입은 기존 `EventOutcome`(ACCEPTED, STALE, ENDED, NOT_ALLOWED)을 쓴다. 기존 메서드(`askUser`, `answer`, `finish`, `requireReconciliation`)로 되는 일에는 새 메서드를 만들지 않는다.
 
 ```java
 EventOutcome awaitApp(long taskId, boolean outcomeUnknown);
 EventOutcome resumeFromApp(long taskId, long deviceId);
 EventOutcome confirmOutcome(long taskId);
+EventOutcome answerOutcome(long taskId, long messageId, String optionId);
 ```
 
 | 메서드 | 호출자 | 바꾸는 것 | version | 큐 |
@@ -61,27 +62,44 @@ EventOutcome confirmOutcome(long taskId);
 | awaitApp | 41 | PLANNING/APPROVED/EXECUTING → AWAITING_APP, 기한 24시간. reconciliationRequired를 outcomeUnknown으로 저장 | +1 | 없음 |
 | resumeFromApp | 40 | 기한이 남은 AWAITING_APP → [03의 표](03-task-approval.md#취소와-재개-130-후보-q13)에 따른 상태 | +1 | 1회 |
 | confirmOutcome | 41 | 끝난 작업의 reconciliationRequired만 해제 | 그대로 | 없음 |
+| answerOutcome | 20의 답변 서비스 | 서버가 만든 확인 카드의 답. [03의 규칙](03-task-approval.md#사용자-확인으로-종료-130-후보-q15)에 따라 COMPLETED, FAILED로 끝내거나 AWAITING_INPUT을 유지 | 끝나거나 새 카드를 보내면 +1 | 없음. 불명 쓰기가 없어 `answer()`로 넘기면 1회 |
 
 - **트랜잭션:** 호출자의 트랜잭션에 참여하고 작업 행을 잠근 뒤 다시 읽는다. 잠금 순서는 기존대로 devices → tasks → 그 밖의 행 → users. ACCEPTED가 아니면 아무것도 바꾸지 않는다.
-- **결과 불명의 판정:** `outcomeUnknown`은 만료된 명령 하나가 아니라 그 작업의 모든 쓰기를 [03의 기준](03-task-approval.md#반영-여부를-모르는-쓰기-130-후보-q15)으로 판정한 값이다. 서버가 전달 기록과 폰의 결과 원문으로 판정하며, 모델, 앱, 사용자의 답이 정하지 않는다. `resumeFromApp`은 재개하는 순간 다시 판정해 그사이 온 늦은 결과를 반영한다.
+- **결과 불명의 판정:** `outcomeUnknown`은 만료된 명령 하나가 아니라 그 작업의 모든 쓰기를 [03의 기준](03-task-approval.md#반영-여부를-모르는-쓰기-130-후보-q15)으로 판정한 값이다. 서버가 전달 기록과 폰의 결과 원문으로 판정하며, 모델이나 앱이 정하지 않는다. 사용자의 확인은 `answerOutcome`으로만 반영한다. `resumeFromApp`은 재개하는 순간 다시 판정해 그사이 온 늦은 결과를 반영한다.
 - **confirmOutcome:** [03의 반영 확인](03-task-approval.md#반영-확인-130-후보-q15)에서 정한 근거로 반영을 확인했거나, 늦은 결과로 [제출하지 않았음이 입증되고](02-browser.md#시작-기록과-미실행의-근거-130-후보-q15) 반영 여부를 모르는 다른 쓰기가 없을 때만 호출한다. 상태와 저장한 최초 응답은 바꾸지 않는다.
-- **확인용 READ 만들기:** 취소된 작업의 READ는 미리 만들어 두지 않는다. 지정 기기의 claim을 처리하는 트랜잭션에서 [조건](02-browser.md#취소한-뒤-확인용-읽기-130-후보-q14)을 확인하고 만들어 바로 전달한 것으로 저장한다. 작업 행을 잠그므로 claim이 겹쳐도 하나만 만들어진다.
+- **answerOutcome:** 카드가 서버가 만든 확인 카드일 때만 `answer()` 대신 부른다. 어떤 카드인지는 `task_messages.payload`의 서버 내부 값으로 안다. 루프를 등록하지 않고 쓰기도 만들지 않는다. 다시 판정해 불명 쓰기가 없으면 아무것도 끝내지 않고 기존 `answer()`로 처리한다. `AWAITING_INPUT → COMPLETED`는 현행 전이표에 없으므로 [변경 후보](03-task-approval.md#상태-전이표-변경-후보)가 승인된 뒤에만 구현한다.
+- **확인용 READ 만들기:** 취소된 작업의 READ는 미리 만들어 두지 않는다. 지정 기기의 claim을 처리하는 트랜잭션에서 [조건](02-browser.md#취소한-뒤-확인용-읽기-130-후보-q14)을 확인하고 만들어 바로 전달한 것으로 저장한다. 작업 행을 잠그므로 claim이 겹쳐도 하나만 만들어진다. 확인용이라는 표시는 명령의 `payload`(JSON)에 서버 내부 값으로 넣으면 새 컬럼이 필요 없다. 앱에 보내는 필드는 늘리지 않는다.
+- **허용 해제 이력:** `site_permissions.allowed_at`은 실제로 다시 허용할 때만 바뀐다. 허용이 유효하고 `allowed_at`이 쓰기를 전달한 시각보다 늦지 않으면 그사이 해제한 적이 없는 것이다. 새 컬럼은 필요 없다.
+- **확인용 READ의 결과:** 끝난 작업이면 결과를 저장하는 트랜잭션에서 받은 화면을 바로 판정하고, `confirmOutcome`과 TEXT까지 함께 커밋한다. 화면은 저장하지 않으며 루프를 등록하지 않는다. 병합된 `saveResult`는 끝난 작업의 화면을 저장하지 않은 채 DB에서 다시 읽으므로 지금은 판정할 수 없다. 41이 고친다.
 - **HTTP로 옮기기:** 소유자와 지정 기기는 40의 서비스가 먼저 확인한다. STALE만으로는 실행 중(200)과 답변 대기(409)를 구분할 수 없으므로 잠근 상태에서 읽은 상태로 나눈다.
 - **기존 `resume()`의 조건은 넓히지 않는다.** 모든 명령 결과가 이 메서드를 부르므로, 넓히면 늦은 결과가 AWAITING_APP을 깨운다.
-- **만료 한 건의 처리:** 41은 작업마다 트랜잭션 하나로 작업 잠금 → 명령 다시 읽기 → `timeout(id, errorCode, now)` → `awaitApp` → 알림 요청을 함께 커밋한다. `timeout`은 PENDING/SENT이고 기한이 지난 명령만 바꾸며, 바꾼 행이 없으면 아무것도 하지 않는다. 다음 입력 명령을 발행할 때 tasks.version이 오르지 않으므로 version만 비교해 판단하지 않는다.
-- **늦은 결과와 history:** 만료된 명령의 늦은 화면은 확인 근거로만 남기고 `LoopInput.history`에 넣지 않는다.
-- **정체 방지:** 결과 불명으로 멈춘 PLANNING/EXECUTING 작업에 미완료 명령, 큐, 기한이 모두 없으면 영원히 남는다. Jira 41의 "확인할 수 없으면 사용자에게 질문"에 따라, 새 상태를 만들지 않고 기존 QUESTION 카드로 AWAITING_INPUT(24시간)에 보내는 것을 후보로 둔다([Q15](open-questions.md#q15-결과를-알-수-없을-때의-판정과-종료)).
+- **만료 한 건의 처리:** 41은 작업마다 트랜잭션 하나로 작업 잠금 → 명령 다시 읽기 → `timeout(id, errorCode, completedAt)` → `awaitApp` → 알림 요청을 함께 커밋한다. `timeout`은 PENDING/SENT이고 기한이 지난 명령만 바꾸며, 바꾼 행이 없으면 아무것도 하지 않는다. 다음 입력 명령을 발행할 때 tasks.version이 오르지 않으므로 version만 비교해 판단하지 않는다.
+- **늦은 결과와 history:** TIMEOUT이 된 명령은 completedAt과 errorCode가 있으므로 `CommandHistory`에 실패한 단계로 나온다. errorCode만 전달하고 늦은 화면은 `LoopInput.history`에 넣지 않는다. 병합된 `CommandHistory`는 저장된 화면을 그대로 넣으므로, 41이 completedAt을 저장하기 전에 TIMEOUT의 화면을 빼야 한다.
+- **만료의 뜻(A 담당):** COMMAND_EXPIRED를 받으면 실행하지 않았다고 단정하지 말고 화면을 다시 읽도록 A가 AgentLoop의 지시문에 적는다. B는 코드만 전달한다.
+- **늦은 워커:** 모델을 호출하는 동안 만료되면 tasks.version이 올라 있으므로 워커의 결과를 버린다.
+- **정체 방지:** 결과 불명으로 멈춘 PLANNING/EXECUTING 작업에 미완료 명령, 큐, 기한이 모두 없으면 영원히 남는다. 그래서 41은 서버가 만든 QUESTION 카드로 AWAITING_INPUT(24시간)에 보낸다. 결과를 아직 기다리는 쓰기(SENT이고 기한 전)가 있으면 묻지 않는다. 답이 오면 `answerOutcome`이 끝내고, 답이 없으면 24시간 뒤 EXPIRED가 된다. 새 상태는 만들지 않는다. 병합된 `TaskRunService`는 이때 상태를 그대로 두고 큐도 등록하지 않으므로, 41이 병합되기 전에는 작업이 멈춰 있다.
 
-### 파일 소유권 계획
+### 구현 순서와 파일 소유권 계획
 
-구현할 때의 계획이다. 18 → 20 → 22가 develop에 병합된 뒤 시작한다.
+구현할 때의 계획이다. HEDGEV2-18과 64는 develop에 병합됐다. 남은 선행 병합은 **20 → 22-R2** 순서이며 그 뒤에 시작한다. 27은 1.3.0을 기다리지 않는다([Q16](open-questions.md#q16-결과를-확인하는-동안의-사이트-허용-해제)).
+
+| 라인 | 순서 | 시작 조건 |
+|---|---|---|
+| 1 | 40 공통 상태 전이 → 41 만료·복구 | 20, 22-R2 병합. 전이표 변경 후보의 승인 |
+| 2 | 42 브리핑 스케줄러 | 20 병합. 브리핑의 루프 시작 입력을 A가 정함 |
+| 3 | 43 푸시 | 포트 이름과 필드의 합의. 기기 조회 메서드를 A가 추가 |
 
 | 티켓 | 파일 |
 |---|---|
-| 40 | `Task`, `TaskStateService`, `TaskControlService`, 취소·재개 Controller와 DTO |
-| 41 | `BrowserCommand`, `BrowserCommandRepository`, `CommandExpiryService`, `CommandRecoveryService`, `TaskExpiryService`, `TaskRunService`, `CommandHistory`, `BrowserCommandService`의 claim(18이 병합된 뒤) |
+| 40 | `Task`, `TaskStatus`, `TaskStateService`, `TaskControlService`, 취소·재개 Controller와 DTO, 20의 `CardAnswerService`에서 확인 카드를 나누는 부분 |
+| 41 | `BrowserCommand`, `BrowserCommandRepository`, `CommandExpiryService`, `CommandRecoveryService`, `TaskRunService`, `CommandHistory`, `DeliveryGuard`, `BrowserCommandService`의 claim과 결과 저장, 20의 `TaskExpiryService`에 AWAITING_APP을 더하는 부분 |
 | 42 | briefing 패키지, `TaskType`, `TaskSource` |
 | 43 | notification 패키지, `TaskNotificationPort` |
 | 조율 | `QueueJobs`는 통합 담당, `DeviceRepository`는 A, receipt의 `CommandType`은 22가 병합된 뒤 |
+
+- 40이 메서드의 이름과 뜻을 먼저 병합하고 41은 호출만 한다. 41은 `TaskStateService`를 고치지 않는다.
+- 41과 42는 43의 `TaskNotificationPort`를 상태를 바꾸는 트랜잭션 안에서 부르고, 외부 발송은 43의 워커가 트랜잭션 밖에서 한다. 43보다 먼저 병합하면 아무것도 보내지 않는 구현을 둔다.
+- **겹치는 파일:** `TaskRepository`(40, 41, 42), `QueueJobs`(41, 42, 43), `BrowserCommandService`(41, 27의 뒤 후속 티켓).
+- **migration 번호:** 22-R2의 `response_body`, 42의 설정 변경 시각, 43의 알림 기록(필요할 때)이 같은 번호를 쓸 수 있다. 번호는 병합 직전에 통합 담당이 정하고, 이 계약에서는 정하지 않는다.
 
 관련 테스트: HEDGEV2-12/13/16: 도구·fake loop·20회 제한; -17/18/19: commit rollback, 동시 enqueue/claim, stale version, 루프 반환, 승인값만 사용, worker 재시작.

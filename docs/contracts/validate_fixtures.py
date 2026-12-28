@@ -102,6 +102,12 @@ def at(text):
 # Each expected_* function restates one candidate rule, so a fixture cannot drift from the documents unnoticed.
 
 # Judged from what the phone answered, not from the errorCode the server stored when it stopped waiting.
+DAY = 24 * 60 * 60
+COMMAND_LIFETIME_MS = 30_000
+LATENESS = timedelta(minutes=60)
+DAILY_LIMIT = 3
+COUNTED = {"RESERVED", "UNKNOWN", "ACCEPTED"}
+
 # guarantee: the phone checks its STARTED record first (02). Without it a failure may follow an earlier click.
 def judge_write(write, guarantee=True):
     result = write["result"]
@@ -184,7 +190,7 @@ def expected_resume(case):
     if status != "AWAITING_APP":
         return answer(409, "INVALID_STATE")
     if at(case["now"]) >= at(case["expiresAt"]):
-        return answer("UNDECIDED", "UNDECIDED")
+        return answer(409, "INVALID_STATE")
     approved = approval is not None and approval["planVersion"] == approval["latestPlanVersion"] \
         and not approval["discarded"] and not any(is_used_up(w, case["startedGuarantee"]) for w in approval["writes"])
     executing = case["outcomeUnknown"] or approved
@@ -195,23 +201,44 @@ def expected_confirmation_read(case):
             and case["type"] == "READ" and not case["isWrite"] and case["sentWriteSettled"] and case["confirmationReadsDelivered"] == 0
             and not (case["reallowedAfterWrite"] or case["otherTaskCommandDelivered"] or case["confirmationPeriodOver"])}
 
-# "proposed" is the Q16 change that is not part of 1.3.0. Only "current" may be implemented.
+# "proposed" is the Q16 follow-up ticket, not part of 1.3.0. Only "current" may be implemented.
 def expected_revocation(case):
     running = case["taskStatus"] == "EXECUTING" or any(w["status"] == "SENT" for w in case["writes"])
     current = 409 if running or case["reconciliationRequired"] else 204
     settled = all(w["status"] != "SENT" or w["result"] is not None for w in case["writes"])
-    return {"current": current, "proposed": 204 if case["taskStatus"] in TERMINAL and settled else current}
+    return {"current": current, "proposed": 204 if case["taskStatus"] in {"CANCELED", "EXPIRED"} and settled else current}
 
 def expected_phone_start(case):
     if case["record"] == "RESULT_SAVED":
         return {"execute": False, "report": "SAVED_RESULT"}
     if case["isWrite"] and case["record"] in {"STARTED", "UNREADABLE"}:
         return {"execute": False, "report": "RESULT_UNKNOWN"}
-    if case["remaining"] == "NONE" or (case["isWrite"] and case["remaining"] == "TOO_SHORT"):
+    if case["remaining"] in {"NONE", "TOO_SHORT"}:
         return {"execute": False, "report": "COMMAND_EXPIRED"}
     if case["isWrite"] and not case["canSaveStarted"]:
-        return {"execute": False, "report": "UNDECIDED"}
+        return {"execute": False, "report": "PAGE_LOAD_FAILED"}
     return {"execute": True, "report": None}
+
+# Waiting before the claim uses up the same 30 seconds. The margin and the minimum are samples until D measures them.
+def expected_execution_budget(case):
+    budget = COMMAND_LIFETIME_MS - case["sinceCreatedMs"] - case["sendMarginMs"]
+    if budget < case["minimumMs"]:
+        return {"start": False, "limitMs": None, "report": "COMMAND_EXPIRED"}
+    return {"start": True, "limitMs": min(case["stepLimitMs"], budget), "report": None}
+
+# The conditional update: only an unfinished command past its limit changes, and only once.
+def expected_timeout(case, command):
+    due = case["status"] in {"PENDING", "SENT"} and at(case["now"]) >= at(command["expiresAt"])
+    if not due:
+        return {"changedRows": 0, "status": case["status"], "errorCode": case["errorCode"], "completedAt": case["completedAt"]}
+    expired = {"type": command["type"], "isWrite": command["isWrite"], "sent": case["status"] == "SENT", "result": case["lateResult"]}
+    return {"changedRows": 1, "status": "TIMEOUT", "errorCode": expired_code(expired), "completedAt": case["now"]}
+
+# What the loop sees of a command. A late screen is evidence for the server only.
+def expected_history_step(case):
+    if case["completedAt"] is None:
+        return {"inHistory": False, "errorCode": None, "page": None}
+    return {"inHistory": True, "errorCode": case["errorCode"], "page": None if case["status"] == "TIMEOUT" else case["storedPage"]}
 
 # "valuesOnly" shows what accepting approved values and links alone would conclude.
 def expected_screen_evidence(case):
@@ -224,30 +251,120 @@ def expected_outcome(case):
     if case["evidence"] == "CLICK_DONE":  # Unchanged until the follow-up READ
         return {"taskStatus": before, "reconciliationRequired": case["reconciliationRequired"], "newWrite": False}
     if before in TERMINAL:
-        after = before
-    elif applied:
-        after = "COMPLETED"
-    else:
-        after = "PLANNING" if case["evidence"] == "USER_REPLY" else "AWAITING_INPUT"
-    return {"taskStatus": after, "reconciliationRequired": not applied, "newWrite": False}
+        return {"taskStatus": before, "reconciliationRequired": not applied, "newWrite": False}
+    after = {"VERIFIED_READ": "COMPLETED", "USER_APPLIED": "COMPLETED", "USER_NOT_APPLIED": "FAILED", "USER_UNSURE": "AWAITING_INPUT", "NONE": "AWAITING_INPUT"}[case["evidence"]]
+    return {"taskStatus": after, "reconciliationRequired": after == "AWAITING_INPUT", "newWrite": False}
+
+# Merged R3 behaviour: only the practice site has completion evidence, and it needs the page opened by the submit.
+# The screen is judged in the transaction that saves the result. An ended task never stores it.
+def expected_read_result(case):
+    ended = case["taskStatus"] in TERMINAL
+    applied = case["onTime"] and case["site"] == "PRACTICE" and case["submitPageKept"] and case["completionShown"] and not case["otherUnresolvedWrites"]
+    if ended:
+        return {"taskStatus": case["taskStatus"], "reconciliationRequired": not applied, "message": "TEXT", "screenStored": False, "loopCalled": False}
+    if not case["onTime"]:
+        return {"taskStatus": case["taskStatus"], "reconciliationRequired": True, "message": None, "screenStored": False, "loopCalled": False}
+    return {"taskStatus": "COMPLETED" if applied else "AWAITING_INPUT", "reconciliationRequired": not applied,
+            "message": "RESULT" if applied else "QUESTION", "screenStored": not applied, "loopCalled": False}
+
+# Only the option chosen on the server's own card counts. It ends the task when nothing else is unresolved.
+def judge_answer(option, covered, writes, recorded, guarantee):
+    unresolved = {str(w["commandId"]): w for w in writes if judge_write(w, guarantee) != "SETTLED"}
+    if not unresolved:  # A late result settled everything after the card was shown
+        return "PLANNING", recorded
+    if option not in {"APPLIED", "NOT_APPLIED"}:
+        return "AWAITING_INPUT", recorded
+    recorded = {**recorded, **{n: option for n in unresolved if n in covered}}
+    if any(n not in recorded for n in unresolved):
+        return "AWAITING_INPUT", recorded
+    latest = max(unresolved, key=lambda n: (unresolved[n]["planVersion"], int(n)))
+    require(unresolved[latest]["type"] == "CLICK", "The end of a task that only filled in fields is undecided")
+    return ("COMPLETED" if recorded[latest] == "APPLIED" else "FAILED"), recorded
+
+def expected_user_confirmation(case):
+    def answer(http, code=None, status=case["taskStatus"], flag=case["reconciliationRequired"], recorded=case["recorded"], card=case["pendingMessageId"]):
+        return {"httpStatus": http, "code": code, "taskStatus": status, "reconciliationRequired": flag, "recorded": recorded,
+                "sameCard": status == "AWAITING_INPUT" and card == case["pendingMessageId"], "newWrite": False, "loopCalled": status == "PLANNING"}
+    if case["taskUserId"] != case["userId"] or case["taskDeviceId"] not in (None, case["deviceId"]):
+        return answer(404, "COMMON_NOT_FOUND")
+    if case["taskStatus"] != "AWAITING_INPUT":
+        return answer(409, "INVALID_STATE")
+    if case["messageId"] != case["pendingMessageId"]:
+        return answer(409, "QUESTION_OUTDATED")
+    if at(case["now"]) >= at(case["expiresAt"]):
+        return answer(409, "INVALID_STATE")
+    require((case["optionId"] is None) != (case["text"] is None), "Option or text, not both")
+    status, recorded = judge_answer(case["optionId"], [str(n) for n in case["cardCommandIds"]], case["writes"], case["recorded"], case["startedGuarantee"])
+    next_card = status == "AWAITING_INPUT" and recorded != case["recorded"]
+    return answer(202, status=status, flag=status == "AWAITING_INPUT", recorded=recorded, card=None if next_card else case["pendingMessageId"])
+
+def confirmation_over(sent_times, now, day):
+    return now >= min(sent_times) + day
+
+# A canceled task leaves the list after 24 hours. Its flag, commands and messages stay.
+def expected_active_task(case):
+    listed = case["taskStatus"] not in TERMINAL
+    if case["taskStatus"] == "CANCELED" and case["reconciliationRequired"]:
+        listed = not confirmation_over([at(t) for t in case["unresolvedWritesSentAt"]], at(case["now"]), timedelta(days=1))
+    return {"listed": listed, "reconciliationRequired": case["reconciliationRequired"]}
 
 def expected_briefing(case):
     now = at(case["now"]).astimezone(KST)
     clock = time.fromisoformat(case["briefingTime"])
     require(time(7) <= clock < time(22), "Briefing time is outside the night")
     due_at = datetime.combine(now.date(), clock, KST)
-    changed = case["settingChangedAt"]
+    changed = case["settingChangedAt"] or case.get("userCreatedAt")
     key = f"BRIEFING:{now.date()}"
-    create = case["enabled"] and now >= due_at and (changed is None or due_at > at(changed)) and key not in case["existingKeys"]
+    create = case["enabled"] and due_at <= now < due_at + LATENESS and (changed is None or due_at > at(changed)) and key not in case["existingKeys"]
     return {"create": create, "dedupKey": key if create else None}
 
+# Only settings that move the briefing count. Saving the same values does not.
+def expected_setting_change(case):
+    moved = any(case["before"][k] != case["after"][k] for k in ("briefingEnabled", "briefingTime"))
+    return {"changedAt": case["now"] if moved else case["changedAt"]}
+
+def push_deadline(slot):
+    slot = at(slot).astimezone(KST)
+    return min(slot + LATENESS, datetime.combine(slot.date(), time(22), KST))
+
+def expected_briefing_result(case):
+    push = case["hasContent"] and case["enabled"] and at(case["now"]) < push_deadline(case["slot"])
+    return {"taskStatus": "COMPLETED", "listed": False, "message": case["hasContent"], "pushRequested": push}
+
 def expected_send_limit(case):
+    require(all(x["outcome"] in {"RESERVED", "NOT_SENT", "UNKNOWN", "ACCEPTED", "REJECTED"} for x in case["sent"]), "Known send outcome")
     if case["kind"] == "APP_REQUIRED":
-        return {"withinLimit": "UNDECIDED"}
-    require(all(x["outcome"] in {"NOT_SENT", "UNKNOWN", "ACCEPTED", "REJECTED"} for x in case["sent"]), "Known send outcome")
+        return {"withinLimit": True}
     today = at(case["now"]).astimezone(KST).date()
-    counted = [x for x in case["sent"] if x["outcome"] in {"ACCEPTED", "UNKNOWN"} and at(x["sentAt"]).astimezone(KST).date() == today]
-    return {"withinLimit": len(counted) < 3}
+    counted = [x for x in case["sent"] if x.get("kind") != "APP_REQUIRED" and x["outcome"] in COUNTED and at(x["sentAt"]).astimezone(KST).date() == today]
+    return {"withinLimit": len(counted) < DAILY_LIMIT}
+
+# Reserve in one short transaction, call Expo outside it, then record the outcome in another.
+def run_reservations(case):
+    rows = {}
+    for e in case["events"]:
+        row = rows.get(e["key"])
+        if e["do"] == "RESERVE":
+            today = at(e["now"]).astimezone(KST).date()
+            used = sum(r["outcome"] in COUNTED and r["day"] == today and r["proactive"] for r in rows.values())
+            free = row is None or row["outcome"] == "NOT_SENT"
+            reserved = free and (not e["proactive"] or case["sentBefore"] + used < DAILY_LIMIT)
+            if reserved:
+                rows[e["key"]] = {"outcome": "RESERVED", "day": today, "proactive": e["proactive"]}
+            require(e["expect"] == {"reserved": reserved}, f"{case['case']}: reserve")
+        else:
+            require(e["do"] == "OUTCOME" and row["outcome"] == "RESERVED" and e["outcome"] in {"NOT_SENT", "UNKNOWN", "ACCEPTED", "REJECTED"}, "Outcome of a reservation")
+            row["outcome"] = e["outcome"]
+    counted = case["sentBefore"] + sum(r["outcome"] in COUNTED and r["proactive"] for r in rows.values())
+    return {"counted": counted, "outcomes": {k: r["outcome"] for k, r in rows.items()}, "taskStatus": case["taskStatus"]}
+
+# A fixed device is never replaced. "updatedAt" only breaks a tie between tokens; it is not the last use.
+def expected_push_target(case):
+    mine = [d for d in case["devices"] if d["userId"] == case["userId"] and d["token"] is not None]
+    if case["deviceId"] is not None:
+        mine = [d for d in mine if d["id"] == case["deviceId"]]
+    chosen = max(mine, key=lambda d: (at(d["updatedAt"]), d["id"]), default=None)
+    return {"deviceId": chosen and chosen["id"], "token": chosen and chosen["token"], "savedToTask": False}
 
 RECEIPT_BODY_KEYS = {
     "CREATE_TASK": {"taskId", "status"}, "ANSWER_TASK": {"taskId", "status"}, "DECIDE_APPROVAL": {"taskId", "status"},
@@ -273,12 +390,11 @@ def expected_send(case, request):
             and case["token"] is not None and at(case["now"]) < at(request["notAfter"])
             and (request["kind"] != "BRIEFING_READY" or case["settingEnabled"])}
 
-DAY = 24 * 60 * 60
 
 # Replays events in order, so rules that depend on earlier commands are checked together. "t" is seconds.
 def run_sequence(case, types):
     guarantee, commands = case["startedGuarantee"], {}
-    task = {"status": "EXECUTING", "flag": False, "waitUntil": None, "allowed": True, "allowedAt": -1, "otherTaskAt": None, "cancel": None}
+    task = {"status": "EXECUTING", "flag": False, "waitUntil": None, "allowed": True, "allowedAt": -1, "otherTaskAt": None, "cancel": None, "recorded": {}}
 
     def writes():
         followed = {c["continues"] for c in commands.values()}
@@ -311,17 +427,19 @@ def run_sequence(case, types):
 
     def claim(e, t):
         ended = task["status"] in TERMINAL
-        waiting = [c for c in commands.values() if c["status"] in {"SENT", "PENDING"} and t < c["expiresAt"]
-                   and (c["confirmation"] if ended else task["status"] in RUNNING)]
-        waiting.sort(key=lambda c: (c["status"] != "SENT", c["id"]))
         unresolved = [w for w in writes() if judge_write(w, guarantee) != "SETTLED"]
+        moved = bool(unresolved) and task["otherTaskAt"] is not None and task["otherTaskAt"] > min(w["sentAt"] for w in unresolved)
+        may_repeat = task["flag"] and task["allowed"] and not moved
+        waiting = [c for c in commands.values() if c["status"] in {"SENT", "PENDING"} and t < c["expiresAt"]
+                   and (c["confirmation"] and may_repeat if ended else task["status"] in RUNNING)]
+        waiting.sort(key=lambda c: (c["status"] != "SENT", c["id"]))
         if not waiting and unresolved:
             first = min(w["sentAt"] for w in unresolved)
             may_read = expected_confirmation_read({
                 "taskStatus": task["status"], "reconciliationRequired": task["flag"], "sitePermission": "ALLOWED" if task["allowed"] else "REVOKED",
                 "type": "READ", "isWrite": False, "sentWriteSettled": all(w["status"] != "SENT" or w["result"] for w in unresolved),
                 "confirmationReadsDelivered": sum(c["confirmation"] for c in commands.values()), "reallowedAfterWrite": task["allowedAt"] > first,
-                "otherTaskCommandDelivered": task["otherTaskAt"] is not None and task["otherTaskAt"] > first, "confirmationPeriodOver": t >= first + DAY})
+                "otherTaskCommandDelivered": moved, "confirmationPeriodOver": confirmation_over([w["sentAt"] for w in unresolved], t, DAY)})
             if may_read["issue"] and not e.get("rolledBack"):
                 waiting = [add(e["newId"], "READ", False, t, confirmation=True)]
         if not waiting:
@@ -336,15 +454,15 @@ def run_sequence(case, types):
             return {"httpStatus": 204 if command["result"] == answer else 409}
         command["result"] = answer
         late = command["status"] != "SENT" or t >= command["expiresAt"]
-        require(not (late and "verdict" in e), "Late screens as evidence are undecided")
         if not late:
             command.update(status=e["status"], errorCode=e["errorCode"])
         unresolved = [c for c in commands.values() if c["isWrite"] and judge_write(c, guarantee) != "SETTLED"]
-        if e.get("verdict") == "APPLIED" and len(unresolved) == 1 and unresolved[0]["type"] == "CLICK":
+        verdict = None if late else e.get("verdict")  # A late screen never clears the flag
+        if verdict == "APPLIED" and len(unresolved) == 1 and unresolved[0]["type"] == "CLICK":
             unresolved[0]["confirmed"] = True
             if task["status"] not in TERMINAL:
                 task.update(status="COMPLETED", flag=False)
-        elif e.get("verdict") == "UNKNOWN" and unresolved and task["status"] not in TERMINAL:
+        elif verdict == "UNKNOWN" and unresolved and task["status"] not in TERMINAL:
             task.update(status="AWAITING_INPUT", flag=True, waitUntil=t + DAY)
         if task["status"] in TERMINAL:
             judge(ended=True)
@@ -386,6 +504,15 @@ def run_sequence(case, types):
     def ask(e, t):
         task.update(status="AWAITING_INPUT", waitUntil=t + DAY)
 
+    def reply(e, t):
+        if task["status"] != "AWAITING_INPUT" or t >= task["waitUntil"]:
+            return {"httpStatus": 409, "code": "INVALID_STATE"}
+        answered = [{**w, "commandId": w["id"], "planVersion": 1} for w in writes()]
+        status, task["recorded"] = judge_answer(e["option"], [str(n) for n in e["about"]], answered, task["recorded"], guarantee)
+        if status != "AWAITING_INPUT":
+            task.update(status=status, flag=False, waitUntil=None)
+        return {"status": task["status"], "reconciliationRequired": task["flag"]}
+
     def revoke(e, t):
         answer = expected_revocation({"taskStatus": task["status"], "reconciliationRequired": task["flag"], "writes": writes()})["current"]
         if answer == 204:
@@ -401,7 +528,7 @@ def run_sequence(case, types):
         task["otherTaskAt"] = t
 
     steps = {"ISSUE": issue, "CLAIM": claim, "RESULT": result, "EXPIRE_COMMANDS": expire, "CANCEL": cancel, "RESUME": resume,
-             "EXPIRE_WAIT": end_wait, "ASK_USER": ask, "REVOKE": revoke, "ALLOW": allow, "OTHER_TASK_COMMAND": other_task}
+             "EXPIRE_WAIT": end_wait, "ASK_USER": ask, "ANSWER": reply, "REVOKE": revoke, "ALLOW": allow, "OTHER_TASK_COMMAND": other_task}
     for old in case.get("history", []):
         add(old["id"], *types[old["id"]], old["t"], sent=True, sentAt=old["t"], result=old["result"],
             **(old["result"] or {"status": "SENT", "errorCode": None}))
@@ -424,13 +551,23 @@ def validate_sprint2(data):
         "resume": expected_resume,
         "confirmationReads": expected_confirmation_read,
         "outcomes": expected_outcome,
+        "readResults": expected_read_result,
+        "userConfirmations": expected_user_confirmation,
+        "activeTasks": expected_active_task,
         "sequences": lambda c: run_sequence(c, {n: (x["type"], x["isWrite"]) for n, x in commands.items()}),
         "phoneStarts": expected_phone_start,
+        "executionBudget": expected_execution_budget,
+        "timeouts": lambda c: expected_timeout(c, commands[c["commandId"]]),
+        "historySteps": expected_history_step,
         "screenEvidence": expected_screen_evidence,
         "revocations": expected_revocation,
         "receiptReplays": expected_replay,
         "briefing": expected_briefing,
+        "settingChanges": expected_setting_change,
+        "briefingResults": expected_briefing_result,
         "dailySendLimit": expected_send_limit,
+        "sendReservations": run_reservations,
+        "pushTargets": expected_push_target,
         "notificationSends": lambda c: expected_send(c, cases["notificationRequests"][c["request"]]),
     }
     names = [c["case"] for c in data["negativeCases"]]
@@ -447,19 +584,20 @@ def validate_sprint2(data):
         require(http[name]["requestBody"] is None, "No request body")
         for case in cases[name]:
             answer = [case["expected"]["httpStatus"], case["expected"]["code"]]
-            require(answer in http[name]["responses"] or answer == ["UNDECIDED", "UNDECIDED"], f"Documented response {case['case']}")
+            require(answer in http[name]["responses"], f"Documented response {case['case']}")
     replays = [c for c in cases["receiptReplays"] if c["expected"]["httpStatus"] == 200]
     require(any(c["expected"]["body"]["reconciliationRequired"] != c["current"]["reconciliationRequired"] for c in replays), "Replay differs from current state")
 
     request_keys = {"taskId", "userId", "deviceId", "kind", "taskVersion", "occurredAt", "notAfter"}
-    for request in cases["notificationRequests"].values():
+    for name, request in cases["notificationRequests"].items():
         require(set(request) == request_keys, "Notification request keys")
         if request["kind"] == "APP_REQUIRED":
             require(request["deviceId"] is not None and request["notAfter"] is not None, "App request needs device and limit")
         else:
             require(request["kind"] == "BRIEFING_READY", "Notification kind")
-            occurred = at(request["occurredAt"]).astimezone(KST)
-            require(at(request["notAfter"]) == datetime.combine(occurred.date(), time(22), KST), "Briefing stops at 22:00 KST")
+            slot = cases["briefingSlots"][name]
+            require(at(slot) <= at(request["occurredAt"]), "Briefing is ready after its slot")
+            require(at(request["notAfter"]) == push_deadline(slot), "Briefing stops 60 minutes after its slot, or at 22:00 KST")
     keys = [f"{r['taskId']}:{r['kind']}:{r['taskVersion']}" for r in cases["notificationRequests"].values()]
     require(len(keys) == len(set(keys)), "Unique event keys")
     def is_push_data(value):
@@ -535,12 +673,62 @@ def check_rejects_corrupt_examples(data):
         ("click completes task", lambda x: find_case(x, "CLICK_DONE_IS_NOT_EVIDENCE")["expected"].update(taskStatus="COMPLETED")),
         ("second resume enqueues", lambda x: find_case(x, "RESUME_TWICE")["expected"].update(queued=1)),
         ("read after revocation", lambda x: find_case(x, "NO_READ_AFTER_REVOCATION")["expected"].update(issue=True)),
-        ("user reply completes task", lambda x: find_case(x, "USER_SAYS_APPLIED")["expected"].update(taskStatus="COMPLETED")),
+        ("unsure answer completes task", lambda x: find_case(x, "USER_IS_NOT_SURE")["expected"].update(taskStatus="COMPLETED")),
+        ("free text completes task", lambda x: find_case(x, "FREE_TEXT_IS_NOT_A_CONFIRMATION")["expected"].update(taskStatus="COMPLETED")),
+        ("not applied counts as completed", lambda x: find_case(x, "USER_CONFIRMS_NOT_APPLIED")["expected"].update(taskStatus="COMPLETED")),
+        ("not applied submits again", lambda x: find_case(x, "USER_CONFIRMS_NOT_APPLIED")["expected"].update(newWrite=True)),
+        ("confirmation calls the loop", lambda x: find_case(x, "USER_CONFIRMS_APPLIED")["expected"].update(loopCalled=True)),
+        ("partial confirmation ends task", lambda x: find_case(x, "OTHER_WRITE_IS_STILL_UNKNOWN")["expected"].update(taskStatus="COMPLETED")),
+        ("partial confirmation clears flag", lambda x: find_case(x, "OTHER_WRITE_IS_STILL_UNKNOWN")["expected"].update(reconciliationRequired=False)),
+        ("filled fields end the task", lambda x: find_case(x, "USER_CONFIRMS_APPLIED")["writes"][0].update(type="INPUT", result=None)),
+        ("settled write is still confirmed", lambda x: find_case(x, "NOTHING_LEFT_TO_CONFIRM")["expected"].update(taskStatus="COMPLETED")),
+        ("answer to an old card", lambda x: find_case(x, "ANSWER_TO_OLD_CARD")["expected"].update(httpStatus=202, code=None)),
+        ("answer of another user", lambda x: find_case(x, "ANSWER_OF_OTHER_USER")["expected"].update(httpStatus=202, code=None)),
+        ("answer revives canceled task", lambda x: find_case(x, "ANSWER_AFTER_CANCEL")["expected"].update(taskStatus="COMPLETED")),
+        ("answer revives expired task", lambda x: find_case(x, "ANSWER_AFTER_EXPIRY")["expected"].update(taskStatus="FAILED")),
+        ("second answer changes the end", lambda x: find_case(x, "SECOND_ANSWER_DOES_NOT_CHANGE_THE_END")["events"][-1]["expect"].update(httpStatus=202)),
+        ("read repeats after another task", lambda x: find_case(x, "NO_REDELIVERY_AFTER_OTHER_TASK")["events"][-1]["expect"].update(delivered=507)),
+        ("late screen clears flag", lambda x: find_case(x, "LATE_READ_SCREEN_KEEPS_FLAG")["expected"].update(reconciliationRequired=False)),
+        ("general site values complete task", lambda x: find_case(x, "GENERAL_SITE_IS_UNKNOWN")["expected"].update(taskStatus="COMPLETED")),
+        ("ended task stores the screen", lambda x: find_case(x, "CANCELED_READ_IS_JUDGED_WITHOUT_STORING")["expected"].update(screenStored=True)),
+        ("lost page counts as evidence", lambda x: find_case(x, "CANCELED_READ_WITHOUT_SUBMIT_PAGE")["expected"].update(reconciliationRequired=False)),
+        ("canceled task stays listed", lambda x: find_case(x, "CANCELED_AT_24H")["expected"].update(listed=True)),
+        ("leaving the list clears flag", lambda x: find_case(x, "CANCELED_AT_24H")["expected"].update(reconciliationRequired=False)),
+        ("latest write extends the period", lambda x: find_case(x, "EARLIEST_WRITE_SETS_THE_PERIOD")["expected"].update(listed=True)),
+        ("read at 24 hours", lambda x: find_case(x, "NO_READ_AFTER_CONFIRMATION_PERIOD")["events"][-1]["expect"].update(delivered=507)),
+        ("resume at 24 hours", lambda x: find_case(x, "RESUME_AT_24H")["expected"].update(httpStatus=202, code=None)),
+        ("late resume from other device", lambda x: find_case(x, "RESUME_AT_24H_FROM_OTHER_DEVICE")["expected"].update(code="INVALID_STATE")),
+        ("start without saving STARTED", lambda x: find_case(x, "STARTED_CANNOT_BE_SAVED")["expected"].update(execute=True, report=None)),
+        ("later failure hides the first click", lambda x: find_case(x, "SAVE_FAILURE_AFTER_REDELIVERY_IS_NOT_PROOF")["expected"].update(reconciliationRequired=False)),
+        ("claim wait is not counted", lambda x: find_case(x, "CLAIM_WAIT_SHORTENS_THE_LIMIT")["expected"].update(limitMs=10000)),
+        ("minimum lends time", lambda x: find_case(x, "BELOW_MINIMUM_DOES_NOT_START")["expected"].update(start=True, limitMs=2000, report=None)),
+        ("timeout without completedAt", lambda x: find_case(x, "TIMEOUT_SAVES_COMPLETED_AT")["expected"].update(completedAt=None)),
+        ("second timeout moves completedAt", lambda x: find_case(x, "SECOND_SCAN_CHANGES_NOTHING")["expected"].update(changedRows=1, completedAt="2027-01-05T09:02:10+09:00")),
+        ("timeout overwrites a result", lambda x: find_case(x, "RESULT_WON_THE_RACE")["expected"].update(status="TIMEOUT")),
+        ("late screen reaches the loop", lambda x: find_case(x, "TIMEOUT_SHOWS_CODE_WITHOUT_LATE_PAGE")["expected"].update(page="LATE_PAGE")),
+        ("timeout is hidden from the loop", lambda x: find_case(x, "TIMEOUT_SHOWS_CODE_WITHOUT_LATE_PAGE")["expected"].update(inHistory=False)),
+        ("follow-up allows a running write", lambda x: find_case(x, "ONE_OF_TWO_WRITES_STILL_RUNS")["expected"].update(proposed=204)),
+        ("follow-up covers other ends", lambda x: find_case(x, "FOLLOW_UP_IS_ONLY_FOR_CANCELED_OR_EXPIRED")["expected"].update(proposed=204)),
+        ("briefing 60 minutes late", lambda x: find_case(x, "LATE_AT_60_MINUTES")["expected"].update(create=True, dedupKey="BRIEFING:2027-01-05")),
+        ("unrelated setting moves the briefing", lambda x: find_case(x, "ONLY_SUGGESTION_CHANGED")["expected"].update(changedAt="2027-01-05T09:00:00+09:00")),
+        ("empty briefing is pushed", lambda x: find_case(x, "NOTHING_TO_TELL")["expected"].update(pushRequested=True)),
+        ("empty briefing stays active", lambda x: find_case(x, "NOTHING_TO_TELL")["expected"].update(listed=True)),
+        ("two workers reserve one push", lambda x: find_case(x, "TWO_WORKERS_RESERVE_ONCE")["events"][-1]["expect"].update(reserved=True)),
+        ("fourth reservation", lambda x: find_case(x, "LAST_PLACE_IS_TAKEN_ONCE")["events"][-1]["expect"].update(reserved=True)),
+        ("crash frees the reservation", lambda x: find_case(x, "CRASH_KEEPS_THE_RESERVATION")["expected"].update(counted=0)),
+        ("send failure fails the task", lambda x: find_case(x, "REJECTED_PUSH_KEEPS_THE_TASK")["expected"].update(taskStatus="FAILED")),
+        ("push to a moved token", lambda x: find_case(x, "TOKEN_MOVED_TO_OTHER_USER")["expected"].update(deviceId=8, token="T7")),
+        ("push to another device", lambda x: find_case(x, "FIXED_DEVICE_IS_NOT_REPLACED")["expected"].update(deviceId=8, token="T8")),
+        ("push target becomes the task device", lambda x: find_case(x, "BRIEFING_PICKS_ONE_DEVICE")["expected"].update(savedToTask=True)),
         ("second briefing after time change", lambda x: find_case(x, "TIME_CHANGED_AFTER_CREATION")["expected"].update(create=True, dedupKey="BRIEFING:2027-01-05")),
         ("time in briefing key", lambda x: find_case(x, "AT_SLOT")["expected"].update(dedupKey="BRIEFING:2027-01-05:0800")),
         ("fourth send", lambda x: find_case(x, "FOURTH_SEND_OF_DAY")["expected"].update(withinLimit=True)),
         ("unknown send outcome", lambda x: find_case(x, "FIRST_SEND_OF_DAY")["sent"].append({"sentAt": "2027-01-05T09:00:00+09:00", "outcome": "NO_CONTENT"})),
-        ("undecided limit is decided", lambda x: find_case(x, "APP_REQUIRED_LIMIT_IS_UNDECIDED")["expected"].update(withinLimit=False)),
+        ("app request is limited", lambda x: find_case(x, "APP_REQUIRED_IS_NOT_LIMITED")["expected"].update(withinLimit=False)),
+        ("app request uses the limit", lambda x: find_case(x, "APP_REQUIRED_DOES_NOT_USE_THE_LIMIT")["expected"].update(withinLimit=False)),
+        ("app request waits for morning", lambda x: find_case(x, "APP_REQUIRED_AT_NIGHT")["expected"].update(send=False)),
+        ("late briefing push", lambda x: find_case(x, "BRIEFING_PUSH_AT_60_MINUTES")["expected"].update(send=True)),
+        ("briefing push outlives 60 minutes", lambda x: x["sprint2"]["notificationRequests"]["BRIEF_MORNING"].update(notAfter="2027-01-05T22:00:00+09:00")),
         ("push at night", lambda x: find_case(x, "BRIEFING_AT_22")["expected"].update(send=True)),
         ("resend when unknown", lambda x: find_case(x, "NO_RETRY_WHEN_UNKNOWN")["expected"].update(send=True)),
         ("briefing without limit", lambda x: x["sprint2"]["notificationRequests"]["BRIEF"].update(notAfter=None)),
@@ -566,5 +754,5 @@ if __name__ == "__main__":
     validate_version(fixtures, (folder / "README.md").read_text(encoding="utf-8"))
     rejected = check_rejects_corrupt_examples(fixtures)
     print("PASS: contract fixture keys, enums, approval, approved values, screen chain, target and failure cases")
-    print("PASS: 1.3.0 candidate cases (expiry, late results, 24-hour wait, cancel, replay, resume, confirmation, event sequences, phone start, screen evidence, revocation, briefing, send limit, notification) and version")
+    print("PASS: 1.3.0 candidate cases (expiry, late results, 24-hour wait, cancel, replay, resume, confirmation, user confirmation, event sequences, phone start, time budget, screen evidence, revocation, briefing, send limit, reservation, push target, notification) and version")
     print(f"PASS: {rejected} corrupted fixture rejection checks")
