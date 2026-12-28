@@ -2,7 +2,6 @@ package com.hedge.api.task.approval;
 
 import com.hedge.common.error.BusinessException;
 import com.hedge.common.error.CommonErrorCode;
-import com.hedge.task.approval.ApprovalErrorCode;
 import com.hedge.task.approval.ApprovalService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
@@ -12,13 +11,12 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -29,11 +27,10 @@ public class ApprovalController {
 
     private final ApprovalService approvalService;
 
-    // 승인만 접수. 입력과 제출은 워커가 이어서 진행하므로 202
+    // 승인은 접수만 하고 입력과 제출은 워커가 이어서 진행하므로 202. 거절은 바로 끝나므로 200
     // Idempotency-Key는 형식만 확인. 같은 키의 응답을 돌려주는 처리는 HEDGEV2-22에서 추가
     @PostMapping("/api/tasks/{taskId}/approval")
-    @ResponseStatus(HttpStatus.ACCEPTED)
-    public ApprovalResponse decide(
+    public ResponseEntity<ApprovalResponse> decide(
         @AuthenticationPrincipal Long userId,
         @RequestHeader("Device-Id") Long deviceId,
         @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -44,11 +41,13 @@ public class ApprovalController {
         if (!idempotencyKey.matches(IDEMPOTENCY_KEY)) {
             throw new BusinessException(CommonErrorCode.INVALID_INPUT);
         }
+        int planVersion = request.planVersion().intValueExact();
         if (request.decision().equals("REJECT")) {
-            throw new BusinessException(ApprovalErrorCode.REJECT_NOT_SUPPORTED);
+            approvalService.reject(userId, deviceId, taskId, planVersion, request.reason());
+            return ResponseEntity.ok(new ApprovalResponse(taskId, "REJECTED"));
         }
-        approvalService.approve(userId, deviceId, taskId, request.planVersion().intValueExact());
-        return new ApprovalResponse(taskId, "APPROVED");
+        approvalService.approve(userId, deviceId, taskId, planVersion);
+        return ResponseEntity.accepted().body(new ApprovalResponse(taskId, "APPROVED"));
     }
 
     /**
@@ -63,6 +62,9 @@ public class ApprovalController {
         @Digits(integer = 9, fraction = 0, message = "정수여야 해요.") BigDecimal planVersion,
         @Size(max = 500, message = "500자까지 입력할 수 있어요.") String reason
     ) {
+        public ApprovalRequest {
+            reason = reason == null || reason.isBlank() ? null : reason.strip();
+        }
     }
 
     public record ApprovalResponse(Long taskId, String status) {

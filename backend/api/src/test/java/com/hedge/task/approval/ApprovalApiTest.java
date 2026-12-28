@@ -174,16 +174,6 @@ class ApprovalApiTest extends ApprovalTestSupport {
     }
 
     @Test
-    @DisplayName("거절은 아직 처리하지 않으며 성공으로 답하지 않음")
-    void doesNotPretendToReject() throws Exception {
-        send(USER, DEVICE, TASK, "{\"decision\":\"REJECT\",\"planVersion\":1,\"reason\":\"시간이 안 맞아\"}")
-            .andExpect(status().isNotImplemented())
-            .andExpect(jsonPath("$.code").value("REJECT_NOT_SUPPORTED"));
-        assertThat(taskStatus(TASK)).isEqualTo("AWAITING_APPROVAL");
-        assertNotApproved();
-    }
-
-    @Test
     @DisplayName("본문이 규격과 다르면 400. 숫자 0이나 1.5를 승인으로 바꿔 읽지 않음")
     void rejectsInvalidBody() throws Exception {
         for (String body : List.of(

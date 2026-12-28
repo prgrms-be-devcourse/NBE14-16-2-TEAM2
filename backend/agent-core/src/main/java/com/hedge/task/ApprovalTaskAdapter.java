@@ -43,6 +43,8 @@ class ApprovalTaskAdapter implements ApprovalTasks {
     @Override
     public List<String> findUserTexts(long taskId) {
         return messageRepository.findByTaskIdAndRole(taskId, MessageRole.USER).stream()
+            // 고른 선택지의 글은 모델이 지은 것. 넣으면 모델이 선택지에 적은 주소를 사용자가 적은 주소로 믿게 됨
+            .filter(message -> CardReply.of(message).filter(reply -> reply.optionId() != null).isEmpty())
             .map(TaskMessage::getContent).toList();
     }
 
