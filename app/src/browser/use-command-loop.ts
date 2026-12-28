@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { claimCommand, sendCommandResult } from '@/api/browser-commands';
 import { ApiError } from '@/api/client';
-import { getActiveTasks } from '@/api/messages';
+import { getActiveTasks, type ActiveTask } from '@/api/messages';
 import type { CommandPermission, ExecutionResult } from '@/browser/check-command';
 import { createCommandLoop } from '@/browser/command-loop';
 import { mayHaveCommand, toPermission } from '@/browser/command-permission';
@@ -18,13 +19,33 @@ type Execute = (
   getPermission: () => Promise<CommandPermission>,
 ) => Promise<ExecutionResult>;
 
-// 화면이 열려 있고 앱이 앞에 있는 동안 서버의 명령을 하나씩 실행. 지금 하는 일을 돌려줌
-export function useCommandLoop(executeCommand: Execute): string {
+// 채팅 탭이 보이고 앱이 앞에 있는 동안 서버의 명령을 하나씩 실행. 지금 하는 일을 돌려줌
+// closePage와 executeCommand는 바뀌지 않는 함수여야 함. 바뀌면 처음부터 다시 시작함
+export function useCommandLoop(
+  executeCommand: Execute,
+  activeTasks: ActiveTask[],
+  closePage: () => void,
+): string {
   const [status, setStatus] = useState('서버에 연결하는 중이에요.');
+
+  const activeTasksRef = useRef(activeTasks);
+  useEffect(() => {
+    activeTasksRef.current = activeTasks;
+  }, [activeTasks]);
+
+  const isFocusedRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, []),
+  );
 
   useEffect(() => {
     let isOpen = true;
-    const isActive = () => isOpen && AppState.currentState === 'active';
+    const isActive = () => isOpen && isFocusedRef.current && AppState.currentState === 'active';
     const showStatus = (next: string) => {
       if (isOpen) {
         setStatus(next);
@@ -34,7 +55,7 @@ export function useCommandLoop(executeCommand: Execute): string {
     removeOldRecords();
     const tick = createCommandLoop({
       getDeviceId,
-      getActiveTasks,
+      getActiveTasks: () => activeTasksRef.current,
       mayHaveCommand,
       claim: claimCommand,
       execute: (command) => executeCommand(command, () => getPermission(command)),
@@ -42,7 +63,7 @@ export function useCommandLoop(executeCommand: Execute): string {
       findUnsent: findSavedResult,
       clearSaved: clearSavedResult,
       isActive,
-      now: Date.now,
+      closePage,
       onStatus: showStatus,
     });
 
@@ -63,7 +84,7 @@ export function useCommandLoop(executeCommand: Execute): string {
     return () => {
       isOpen = false;
     };
-  }, [executeCommand]);
+  }, [closePage, executeCommand]);
 
   return status;
 }

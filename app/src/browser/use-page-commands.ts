@@ -284,8 +284,11 @@ export function usePageCommands() {
     [clickAndRead, openAndRead, runCommand, waitUntilSettled],
   );
 
+  const closePage = useCallback(() => setPage(null), []);
+
   return {
     page,
+    closePage,
     webViewRef,
     handleMessage,
     handleNavigationRequest,

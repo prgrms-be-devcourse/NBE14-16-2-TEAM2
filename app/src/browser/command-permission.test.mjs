@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadTs } from '../../scripts/load-ts.mjs';
 
-const { mayHaveCommand, toPermission } = await loadTs(
+const { mayHaveCommand, toPermission, toWorkKey } = await loadTs(
   new URL('./command-permission.ts', import.meta.url),
 );
 
@@ -34,4 +34,18 @@ test('진행 중이거나 반영 여부를 확인하는 작업이 있을 때만 
     ['PLANNING', 'APPROVED', 'EXECUTING'],
   );
   assert.equal(mayHaveCommand({ ...TASK, status: 'CANCELED', reconciliationRequired: true }), true);
+});
+
+test('제안을 만들 때와 승인한 뒤는 다른 일로, 승인과 실행은 같은 일로 봄', () => {
+  const [planning, approved, executing] = ['PLANNING', 'APPROVED', 'EXECUTING'].map((status) =>
+    toWorkKey([{ ...TASK, status }]),
+  );
+  assert.notEqual(planning, approved);
+  assert.equal(approved, executing);
+  assert.notEqual(toWorkKey([{ ...TASK, taskId: 2 }]), executing);
+});
+
+test('승인을 기다리는 작업만 있으면 하는 일이 없음', () => {
+  assert.equal(toWorkKey([{ ...TASK, status: 'AWAITING_APPROVAL' }]), null);
+  assert.equal(toWorkKey([]), null);
 });

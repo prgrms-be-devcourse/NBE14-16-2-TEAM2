@@ -2,13 +2,11 @@ import type { ActiveTask } from '@/api/messages';
 import type { ExecutionResult } from '@/browser/check-command';
 import type { Command } from '@/browser/page-script';
 
-const TASKS_INTERVAL_MS = 2_000;
-
 export type UnsentResult = { commandId: number; result: ExecutionResult };
 
 export type CommandLoopDeps = {
   getDeviceId: () => number | null;
-  getActiveTasks: () => Promise<ActiveTask[]>;
+  getActiveTasks: () => ActiveTask[]; // 채팅이 마지막으로 조회한 작업
   mayHaveCommand: (task: ActiveTask) => boolean;
   claim: (deviceId: number) => Promise<Command | null>;
   execute: (command: Command) => Promise<ExecutionResult>;
@@ -16,7 +14,7 @@ export type CommandLoopDeps = {
   findUnsent: () => UnsentResult | null; // 앱이 꺼지기 전에 보내지 못한 결과
   clearSaved: () => Promise<void>;
   isActive: () => boolean; // 화면이 열려 있고 앱이 앞에 있는지
-  now: () => number;
+  closePage: () => void;
   onStatus: (status: string) => void;
 };
 
@@ -24,8 +22,6 @@ export type CommandLoopDeps = {
 // 앞의 결과를 보내기 전에는 다음 명령을 가져오지 않음
 export function createCommandLoop(deps: CommandLoopDeps) {
   let unsent = deps.findUnsent();
-  let tasks: ActiveTask[] = [];
-  let tasksReadAt = -Infinity;
 
   // 보내지 못하면 Error 발생. unsent가 남아 다음 차례에 같은 결과를 다시 보냄
   async function sendUnsent(deviceId: number) {
@@ -52,9 +48,9 @@ export function createCommandLoop(deps: CommandLoopDeps) {
     }
     await sendUnsent(deviceId);
 
-    if (deps.now() - tasksReadAt >= TASKS_INTERVAL_MS) {
-      tasks = await deps.getActiveTasks();
-      tasksReadAt = deps.now();
+    const tasks = deps.getActiveTasks();
+    if (tasks.length === 0) {
+      deps.closePage(); // 모두 끝나면 화면을 남겨 두지 않음. 승인을 기다리는 작업이 있으면 이어서 써야 하므로 둠
     }
     if (!tasks.some(deps.mayHaveCommand)) {
       deps.onStatus('진행 중인 작업이 없어요.');

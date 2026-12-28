@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
@@ -60,14 +59,6 @@ export default function SettingsScreen() {
           {check.code}
         </ThemedText>
       )}
-
-      {/* 개발용 브라우저 화면 열기. 채팅에서 브라우저를 열게 되면 삭제 */}
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => router.push('/browser')}
-        style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
-        <ThemedText>브라우저 열기</ThemedText>
-      </Pressable>
     </ScreenPlaceholder>
   );
 }

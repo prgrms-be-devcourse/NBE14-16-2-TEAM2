@@ -1,4 +1,5 @@
 import { apiRequest } from '@/api/client';
+import type { Message } from '@/chat/messages';
 
 export type TaskStatus =
   | 'RECEIVED'
@@ -28,4 +29,15 @@ export type ActiveTask = {
 export async function getActiveTasks(): Promise<ActiveTask[]> {
   const { activeTasks } = await apiRequest<{ activeTasks: ActiveTask[] }>('/api/messages?limit=1');
   return activeTasks;
+}
+
+export type Conversation = {
+  hasMore: boolean; // 더 오래된 메시지가 있는지
+  messages: Message[]; // 오래된 것부터
+  activeTasks: ActiveTask[];
+};
+
+// 최근 대화와 진행 중인 작업
+export async function getConversation(): Promise<Conversation> {
+  return apiRequest<Conversation>('/api/messages?limit=100');
 }

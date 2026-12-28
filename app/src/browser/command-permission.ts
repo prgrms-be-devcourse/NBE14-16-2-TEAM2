@@ -11,6 +11,16 @@ export function mayHaveCommand({ status, reconciliationRequired }: ActiveTask): 
   );
 }
 
+// 지금 하는 일을 구분하는 값. 명령이 있을 작업이 없으면 null
+// 같은 작업이어도 제안을 만들 때(read)와 승인한 뒤 실행할 때(write)는 다른 일로 봄
+export function toWorkKey(activeTasks: ActiveTask[]): string | null {
+  const task = activeTasks.find(mayHaveCommand);
+  if (!task) {
+    return null;
+  }
+  return `${task.taskId}:${task.planVersion}:${task.status === 'PLANNING' ? 'read' : 'write'}`;
+}
+
 // 서버의 작업 상태로 승인 정보를 만듦
 // planVersion은 승인을 기다리는 제안의 버전일 수도 있으므로, 승인한 뒤의 상태일 때만 승인한 버전으로 봄
 export function toPermission(

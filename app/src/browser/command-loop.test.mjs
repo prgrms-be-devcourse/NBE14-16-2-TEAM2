@@ -12,7 +12,7 @@ function setUp(overrides = {}) {
   const log = [];
   const tick = createCommandLoop({
     getDeviceId: () => 7,
-    getActiveTasks: async () => [{ status: 'EXECUTING' }],
+    getActiveTasks: () => [{ status: 'EXECUTING' }],
     mayHaveCommand: () => true,
     claim: async (deviceId) => {
       log.push(`claim ${deviceId}`);
@@ -30,7 +30,9 @@ function setUp(overrides = {}) {
       log.push('clear');
     },
     isActive: () => true,
-    now: () => 0,
+    closePage: () => {
+      log.push('close');
+    },
     onStatus: () => {},
     ...overrides,
   });
@@ -114,18 +116,12 @@ test('명령을 기다리는 동안 화면이 닫히면 실행하지 않음', as
   assert.deepEqual(log, []);
 });
 
-test('작업 목록은 2초마다 다시 조회', async () => {
-  let now = 0;
-  let count = 0;
-  const { tick } = setUp({
-    now: () => now,
-    getActiveTasks: async () => {
-      count += 1;
-      return [{ status: 'EXECUTING' }];
-    },
-  });
-  for (now of [0, 1_000, 2_000, 3_000]) {
-    await tick();
-  }
-  assert.equal(count, 2);
+test('작업이 모두 끝나면 페이지를 닫고, 승인을 기다리는 동안에는 닫지 않음', async () => {
+  const ended = setUp({ getActiveTasks: () => [] });
+  await ended.tick();
+  assert.deepEqual(ended.log, ['close']);
+
+  const waiting = setUp({ mayHaveCommand: () => false });
+  await waiting.tick();
+  assert.deepEqual(waiting.log, []);
 });
