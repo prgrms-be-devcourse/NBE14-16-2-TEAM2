@@ -11,6 +11,7 @@ class ApprovalPorts {
 
     private final ObjectProvider<ApprovalTasks> tasks;
     private final ObjectProvider<ApprovalPlans> plans;
+    private final ObjectProvider<ApprovalRejection> rejection;
     private final ObjectProvider<ApprovalSites> sites;
     private final ObjectProvider<ApprovalBrowser> browser;
 
@@ -20,6 +21,10 @@ class ApprovalPorts {
 
     ApprovalPlans plans() {
         return plans.getObject();
+    }
+
+    ApprovalRejection rejection() {
+        return rejection.getObject();
     }
 
     ApprovalSites sites() {

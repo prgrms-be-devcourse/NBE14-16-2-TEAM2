@@ -42,7 +42,7 @@ public record MessagesResponse(boolean hasMore, List<Message> messages, List<Act
     }
 
     // API의 시각은 한국 시간, 초 단위
-    private static OffsetDateTime toKoreanTime(Instant time) {
+    static OffsetDateTime toKoreanTime(Instant time) {
         return time == null ? null : time.truncatedTo(ChronoUnit.SECONDS).atZone(KOREA).toOffsetDateTime();
     }
 }

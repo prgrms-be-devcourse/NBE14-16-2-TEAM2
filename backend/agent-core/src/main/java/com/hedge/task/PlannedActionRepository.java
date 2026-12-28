@@ -36,6 +36,13 @@ interface PlannedActionRepository extends JpaRepository<PlannedAction, Long> {
 
     @Modifying
     @Query("""
+        UPDATE PlannedAction p SET p.status = PlanStatus.CANCELED
+        WHERE p.id = :id AND p.status = PlanStatus.PENDING
+        """)
+    int reject(Long id);
+
+    @Modifying
+    @Query("""
         UPDATE PlannedAction p SET p.status = :status, p.result = :result, p.executedAt = :executedAt
         WHERE p.id = :id AND p.status = PlanStatus.APPROVED
         """)

@@ -83,7 +83,7 @@ class ApprovalPlanAdapter implements ApprovalPlans, ToolHistorySource {
     }
 
     // 승인받은 PLAN만 끝난 도구 호출. 새 제안으로 바뀐 이전 승인도 있었던 일이므로 순서대로 넣음
-    // 거절과 다른 카드의 답은 HEDGEV2-20에서 추가
+    // 거절하면 작업이 끝나 루프를 다시 실행하지 않으므로 기록도 없음. 다른 카드의 답은 CardAnswerHistory
     @Override
     public List<CompletedStep> findCompleted(long taskId) {
         return jdbcClient.sql(SELECT + " AND p.approved_at IS NOT NULL ORDER BY p.plan_version")
