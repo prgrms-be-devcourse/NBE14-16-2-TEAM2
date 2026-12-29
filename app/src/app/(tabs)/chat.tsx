@@ -98,7 +98,11 @@ export default function ChatScreen() {
     }, [isBrowserShown, workKey]),
   );
 
+  // 위에 겹쳐 놓은 안내 줄의 높이. 대화와 브라우저를 이만큼 내려서 시작함
+  // 안내 줄 아래에 놓고 키보드 높이를 계산하면 안내 줄만큼 모자라 입력칸이 가려짐
+  // 화면 전체를 기준으로 계산하면 키보드가 열린 채 안내 줄이 바뀌어도 맞음
   const headerHeight = useHeaderHeight();
+  const [noticeHeight, setNoticeHeight] = useState(0);
   const listRef = useRef<FlatList<Message>>(null);
 
   // FlatList의 scrollToEnd는 아직 그리지 않은 카드의 높이를 어림해 끝까지 가지 못함. 실제 내용의 끝으로 이동
@@ -126,7 +130,7 @@ export default function ChatScreen() {
     return !lockedCards.has(toAnswerKey(message.id)) && canAnswer(message, activeTasks);
   }
 
-  // 브라우저가 앞에 있으면 위에, 대화에서는 입력칸 바로 위에 표시. 대화에서도 위에 두면 키보드가 입력칸을 가림
+  // 브라우저가 앞에 있으면 위에, 대화에서는 누른 버튼과 가까운 입력칸 바로 위에 표시
   const errorNotices = (
     <>
       {error !== null && <NoticeBar text={error} action="다시 시도" onPress={() => refresh()} />}
@@ -136,24 +140,28 @@ export default function ChatScreen() {
 
   return (
     <ThemedView style={styles.container}>
-      {workKey !== null && (hasBrowser || !isHandoff) && (
-        <NoticeBar
-          text={isHandoff ? HANDOFF_NOTICE[isBrowserShown ? 'browser' : 'chat'] : status}
-          action={hasBrowser ? (isBrowserShown ? '대화 보기' : '브라우저 보기') : null}
-          onPress={() => setViewChoice({ workKey, isBrowser: !isBrowserShown })}
-        />
-      )}
-      {work !== null && leftUrl !== null && (
-        <NoticeBar
-          text="다른 작업이 페이지를 바꿨어요. 다시 열어서 직접 해 주세요."
-          action="다시 열기"
-          onPress={() => handleReopen(work, leftUrl)}
-        />
-      )}
-      {hiddenNotice !== null && (
-        <NoticeBar text={hiddenNotice} action={null} onPress={() => undefined} />
-      )}
-      {isBrowserShown && errorNotices}
+      <View
+        onLayout={(event) => setNoticeHeight(event.nativeEvent.layout.height)}
+        style={styles.notices}>
+        {workKey !== null && (hasBrowser || !isHandoff) && (
+          <NoticeBar
+            text={isHandoff ? HANDOFF_NOTICE[isBrowserShown ? 'browser' : 'chat'] : status}
+            action={hasBrowser ? (isBrowserShown ? '대화 보기' : '브라우저 보기') : null}
+            onPress={() => setViewChoice({ workKey, isBrowser: !isBrowserShown })}
+          />
+        )}
+        {work !== null && leftUrl !== null && (
+          <NoticeBar
+            text="다른 작업이 페이지를 바꿨어요. 다시 열어서 직접 해 주세요."
+            action="다시 열기"
+            onPress={() => handleReopen(work, leftUrl)}
+          />
+        )}
+        {hiddenNotice !== null && (
+          <NoticeBar text={hiddenNotice} action={null} onPress={() => undefined} />
+        )}
+        {isBrowserShown && errorNotices}
+      </View>
 
       <View style={styles.container}>
         {/* 대화를 보는 동안에도 닫지 않고 뒤에 둠. 닫으면 승인한 뒤 이어서 입력할 화면이 사라짐 */}
@@ -162,7 +170,7 @@ export default function ChatScreen() {
           behavior="padding"
           enabled={isUserControl}
           keyboardVerticalOffset={headerHeight}
-          style={StyleSheet.absoluteFill}>
+          style={[StyleSheet.absoluteFill, { paddingTop: noticeHeight }]}>
           <BrowserView commands={commands} isUserControl={isUserControl} />
         </KeyboardAvoidingView>
 
@@ -175,7 +183,7 @@ export default function ChatScreen() {
           <KeyboardAvoidingView
             behavior="padding"
             keyboardVerticalOffset={headerHeight}
-            style={styles.container}>
+            style={[styles.container, { paddingTop: noticeHeight }]}>
             <FlatList
               ref={listRef}
               data={messages}
@@ -246,6 +254,13 @@ function toView(
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  notices: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 1,
   },
   hidden: {
     opacity: 0,
