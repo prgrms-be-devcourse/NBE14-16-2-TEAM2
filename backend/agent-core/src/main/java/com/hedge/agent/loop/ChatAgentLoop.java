@@ -31,7 +31,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 // 모델이 도구를 고르고, 결과를 보고 다음 도구를 고르는 반복
-// 필요한 B의 ModelCallCounter가 아직 없어 빈으로 등록하지 않음. 실제 작업 흐름에 연결할 때 등록(HEDGEV2-16)
+// 빈은 worker의 AgentRunConfig에서 등록. 폰이나 사용자를 기다려야 하면 이유를 돌려주고 끝나며, 결과가 오면 history와 함께 다시 불림
 @Slf4j
 @RequiredArgsConstructor
 public class ChatAgentLoop implements AgentLoop {
