@@ -8,12 +8,13 @@ import { useTheme } from '@/hooks/use-theme';
 
 type ChatInputProps = {
   placeholder: string;
+  sendLabel: string; // 글을 쓰는 중에는 placeholder가 안 보이므로, 새 요청인지 답인지 버튼으로 구분
   reflectedText: string | null; // 응답은 받지 못했지만 대화에 반영된 글
   onSend: (content: string) => Promise<boolean>; // 보내지 못하면 false
 };
 
 // 채팅 화면 아래의 입력칸과 보내기 버튼
-export function ChatInput({ placeholder, reflectedText, onSend }: ChatInputProps) {
+export function ChatInput({ placeholder, sendLabel, reflectedText, onSend }: ChatInputProps) {
   const theme = useTheme();
 
   const [text, setText] = useState('')
@@ -60,7 +61,7 @@ export function ChatInput({ placeholder, reflectedText, onSend }: ChatInputProps
         disabled={isSending}
         onPress={handleSend}
         style={[styles.button, { backgroundColor: theme.backgroundSelected }]}>
-        <ThemedText>{isSending ? '보내는 중' : '보내기'}</ThemedText>
+        <ThemedText>{isSending ? '보내는 중' : sendLabel}</ThemedText>
       </Pressable>
     </ThemedView>
   );

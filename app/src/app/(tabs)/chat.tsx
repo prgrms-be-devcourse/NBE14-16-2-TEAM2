@@ -12,6 +12,7 @@ import {
 
 import type { Conversation } from '@/api/messages';
 import { isBrowserFirst, toWork, type ViewChoice, type Work } from '@/browser/command-permission';
+import { findLeftUrl, isPageOf } from '@/browser/open-page';
 import { useCommandLoop } from '@/browser/use-command-loop';
 import { usePageCommands } from '@/browser/use-page-commands';
 import { canAnswer, findWaitingCard } from '@/chat/can-answer';
@@ -47,13 +48,26 @@ export default function ChatScreen() {
   const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage);
 
   // 일이 시작되면 저절로 브라우저를 보여 주고, 사용자가 화면을 바꾸면 그 일이 끝날 때까지 그대로 둠
-  const { work, isHandoff } = useMemo(() => toView(conversation, lockedCards), [conversation, lockedCards]);
+  const { pages } = commands;
+  const openTaskId = pages.current?.taskId ?? null;
+  const { work, isHandoff } = useMemo(
+    () => toView(conversation, lockedCards, openTaskId),
+    [conversation, lockedCards, openTaskId],
+  );
   const workKey = work?.key ?? null;
   const [viewChoice, setViewChoice] = useState<ViewChoice | null>(null);
-  const hasBrowser = work !== null && commands.page !== null;
+  const hasBrowser = work !== null && isPageOf(pages, work.taskId);
   const isBrowserShown = hasBrowser && isBrowserFirst(work, viewChoice);
   // 직접 하기 카드를 기다리며 브라우저를 볼 때만 페이지를 만질 수 있음
   const isUserControl = isHandoff && isBrowserShown;
+  // 직접 하기 카드의 페이지를 다른 작업이 바꿨으면 다시 열 주소
+  const leftUrl = isHandoff && work !== null ? findLeftUrl(pages, work.taskId) : null;
+
+  function handleReopen(target: Work, url: string) {
+    if (commands.reopenPage(target.taskId, url)) {
+      setViewChoice({ workKey: target.key, isBrowser: true });
+    }
+  }
 
   // 질문을 기다리면 입력칸의 글은 그 질문의 답. 질문을 남겨 두고 새 요청을 보낼 수도 있음
   const question = findWaitingCard('QUESTION', messages, activeTasks);
@@ -129,6 +143,13 @@ export default function ChatScreen() {
           onPress={() => setViewChoice({ workKey, isBrowser: !isBrowserShown })}
         />
       )}
+      {work !== null && leftUrl !== null && (
+        <NoticeBar
+          text="다른 작업이 페이지를 바꿨어요. 다시 열어서 직접 해 주세요."
+          action="다시 열기"
+          onPress={() => handleReopen(work, leftUrl)}
+        />
+      )}
       {hiddenNotice !== null && (
         <NoticeBar text={hiddenNotice} action={null} onPress={() => undefined} />
       )}
@@ -190,6 +211,7 @@ export default function ChatScreen() {
             )}
             <ChatInput
               placeholder={isReplying ? '답을 입력하세요' : '메시지를 입력하세요'}
+              sendLabel={isReplying ? '답 보내기' : '보내기'}
               reflectedText={reflectedText}
               onSend={handleSend}
             />
@@ -210,14 +232,15 @@ const HANDOFF_NOTICE = {
 function toView(
   conversation: Conversation | null,
   lockedCards: ReadonlySet<string>,
+  openTaskId: number | null,
 ): { work: Work | null; isHandoff: boolean } {
   const { messages = [], activeTasks = [] } = conversation ?? {};
-  const work = toWork(activeTasks);
+  const work = toWork(activeTasks, openTaskId);
   const card = findWaitingCard('HANDOFF', messages, activeTasks);
   if ((work !== null && !work.isWaitingForUser) || !card || lockedCards.has(toAnswerKey(card.id))) {
     return { work, isHandoff: false };
   }
-  return { work: { key: `handoff:${card.id}`, isWaitingForUser: true }, isHandoff: true };
+  return { work: { key: `handoff:${card.id}`, taskId: card.taskId, isWaitingForUser: true }, isHandoff: true };
 }
 
 const styles = StyleSheet.create({

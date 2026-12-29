@@ -1,11 +1,11 @@
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { ApiError } from '@/api/client';
 import type { Conversation } from '@/api/messages';
 import { answerCard, createTask, decideTask, type Answer } from '@/api/tasks';
 import { isOutdated, isUnclear } from '@/chat/action-failure';
-import { isReflected, type Sent } from '@/chat/is-reflected';
+import { isReflected, toRequest, type Sent } from '@/chat/is-reflected';
 import type { Decision } from '@/chat/messages';
 import { createPlanLocks, toAnswerKey, toPlanKey } from '@/chat/plan-locks';
 import { createRequestKeys } from '@/chat/request-key';
@@ -17,15 +17,22 @@ type Outcome = 'done' | 'failed' | 'stale';
 type Refresh = (onFresh?: () => void) => void;
 
 // unclear: 응답을 받지 못한 것. 대화에 반영된 것을 확인하면 문구를 숨김
-type Failure = { text: string; unclear: Sent | null };
+// text: 사용자가 닫으면 null. 닫아도 unclear는 남겨, 반영되면 입력칸에 남은 같은 글을 지움
+type Failure = { text: string | null; unclear: Sent | null };
 
 // 요청 보내기, 승인·거절, 카드에 답하기. 실패해도 자동으로 다시 보내지 않고, 사용자가 대화를 보고 다시 누름
 export function useChatActions(conversation: Conversation | null, refresh: Refresh) {
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [requestKeys] = useState(() => createRequestKeys(randomUUID));
+  const [requestKeys] = useState(() => createRequestKeys<Sent>(randomUUID));
   const [lockedCards, setLockedCards] = useState<ReadonlySet<string>>(new Set());
   const [cardLocks] = useState(() => createPlanLocks(setLockedCards));
-  const lastMessageId = conversation?.messages.at(-1)?.id ?? 0;
+
+  // 문구를 닫았거나 그 뒤에 다른 요청을 보냈어도, 반영된 요청은 모두 끝난 것으로 처리
+  useEffect(() => {
+    if (conversation !== null) {
+      requestKeys.forget((sent) => isReflected(sent, conversation));
+    }
+  }, [conversation, requestKeys]);
 
   // content는 같은 요청인지 비교할 글자
   const run = useCallback(
@@ -46,12 +53,12 @@ export function useChatActions(conversation: Conversation | null, refresh: Refre
       setFailure(null);
       try {
         await call(deviceId, request.key);
-        requestKeys.finish(request, false);
+        requestKeys.finish(request, null);
         return 'done';
       } catch (cause) {
         const status = cause instanceof ApiError ? cause.status : null;
         const message = cause instanceof ApiError ? cause.message : '알 수 없는 오류가 발생했어요.';
-        requestKeys.finish(request, isUnclear(status));
+        requestKeys.finish(request, isUnclear(status) ? sent : null);
         setFailure(
           isUnclear(status)
             ? { text: `${message}\n대화에 반영되지 않았으면 다시 눌러 주세요.`, unclear: sent }
@@ -66,17 +73,20 @@ export function useChatActions(conversation: Conversation | null, refresh: Refre
   // 성공하면 true
   const send = useCallback(
     async (text: string) => {
-      const outcome = await run(
-        `send ${text}`,
-        { type: 'REQUEST', text, afterId: lastMessageId },
-        (deviceId, key) => createTask(deviceId, key, text),
+      const sent = toRequest(text, conversation);
+      if (sent === null) {
+        setFailure({ text: '대화를 불러온 뒤에 보낼 수 있어요.', unclear: null });
+        return false;
+      }
+      const outcome = await run(`send ${text}`, sent, (deviceId, key) =>
+        createTask(deviceId, key, text),
       );
       if (outcome !== 'failed') {
         refresh();
       }
       return outcome === 'done';
     },
-    [lastMessageId, refresh, run],
+    [conversation, refresh, run],
   );
 
   // 누른 카드의 잠금을 결과에 맞게 처리
@@ -117,13 +127,13 @@ export function useChatActions(conversation: Conversation | null, refresh: Refre
       if (!cardLocks.lock(cardKey)) {
         setFailure({
           text: '앞에 보낸 답을 확인하는 중이에요. 잠시 뒤에 다시 보내 주세요.',
-          unclear: { type: 'ANSWER', messageId, text: null },
+          unclear: { type: 'ANSWER', taskId, messageId, text: null },
         });
         return false;
       }
       const outcome = await run(
         `answer ${messageId} ${JSON.stringify(content)}`,
-        { type: 'ANSWER', messageId, text: 'text' in content ? content.text : null },
+        { type: 'ANSWER', taskId, messageId, text: 'text' in content ? content.text : null },
         (deviceId, key) => answerCard(deviceId, key, taskId, messageId, content),
       );
       settle(cardKey, outcome);
@@ -132,7 +142,10 @@ export function useChatActions(conversation: Conversation | null, refresh: Refre
     [cardLocks, run, settle],
   );
 
-  const clearError = useCallback(() => setFailure(null), []);
+  const clearError = useCallback(
+    () => setFailure((previous) => previous && { ...previous, text: null }),
+    [],
+  );
 
   // 응답은 받지 못했지만 대화에 반영된 것을 확인한 것
   const unclear = failure?.unclear ?? null;

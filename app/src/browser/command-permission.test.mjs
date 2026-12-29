@@ -98,3 +98,11 @@ test('반영됐는지 모른 채 멈춘 작업이 남아 있어도 다음 작업
     assert.equal(isBrowserFirst(waiting, { workKey: toWork([stuck]).key, isBrowser: true }), false, status);
   }
 });
+
+test('진행 중인 작업이 여럿이면 지금 페이지를 연 작업을 보여 줌', () => {
+  const next = { ...TASK, taskId: 2 };
+  assert.equal(toWork([TASK, next], 2).taskId, 2);
+  assert.equal(toWork([TASK, next], null).taskId, 1);
+  // 페이지를 연 작업이 사용자를 기다리면 진행 중인 작업이 먼저
+  assert.equal(toWork([TASK, { ...next, status: 'AWAITING_APPROVAL' }], 2).taskId, 1);
+});

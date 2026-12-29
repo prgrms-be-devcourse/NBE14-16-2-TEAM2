@@ -5,7 +5,7 @@ import type { ShouldStartLoadRequest, WebViewNavigationEvent } from 'react-nativ
 import { checkBeforeRun, type CommandPermission, type ExecutionResult } from '@/browser/check-command';
 import { runOnce, unclearFailure } from '@/browser/command-record';
 import { commandRecords } from '@/browser/command-store';
-import { openNext, type OpenPage } from '@/browser/open-page';
+import { NO_PAGES, openNext, type Pages } from '@/browser/open-page';
 import {
   buildPageScript,
   type Command,
@@ -58,7 +58,8 @@ export function usePageCommands() {
     url: '',
   });
   // 열린 페이지. OPEN을 받기 전에는 null. 저절로 열면 제출한 뒤의 확인용 READ가 빈 신청서를 읽을 수 있음
-  const [page, setPage] = useState<OpenPage | null>(null);
+  const [pages, setPages] = useState<Pages>(NO_PAGES);
+  const openTaskIdRef = useRef<number | null>(null); // 지금 페이지를 연 작업
 
   // 기다리는 명령을 꺼내고 자리를 비움. 답이 두 번 와도 한 번만 처리됨
   const takePending = useCallback(() => {
@@ -185,25 +186,43 @@ export function usePageCommands() {
     [runCommand],
   );
 
-  // 새 WebView로 열어 앞 페이지의 이벤트와 섞이지 않게 함
+  // 새 WebView로 열어 앞 페이지의 이벤트와 섞이지 않게 함. 페이지가 열리면 startCount가 될 값을 돌려줌
+  const showPage = useCallback((taskId: number, url: string): number => {
+    const { startCount, url: currentUrl } = loadRef.current;
+    loadRef.current = {
+      startCount,
+      requestedCount: startCount + 1,
+      isLoading: true,
+      hasFailed: false,
+      changedAt: Date.now(),
+      url,
+    };
+    openTaskIdRef.current = taskId;
+    setPages((previous) => openNext(previous, taskId, url, currentUrl));
+    return startCount + 1;
+  }, []);
+
+  // 다른 작업이 바꾼 페이지를 사용자가 다시 여는 것. 명령을 실행하는 중이면 그 페이지가 사라지므로 열지 않고 false
+  const reopenPage = useCallback(
+    (taskId: number, url: string): boolean => {
+      if (isRunningRef.current) {
+        return false;
+      }
+      showPage(taskId, url);
+      return true;
+    },
+    [showPage],
+  );
+
   const openAndRead = useCallback(
     async (command: Command, url: string, deadline: number): Promise<ExecutionResult> => {
-      const minStartCount = loadRef.current.startCount + 1;
-      loadRef.current = {
-        ...loadRef.current,
-        requestedCount: minStartCount,
-        isLoading: true,
-        hasFailed: false,
-        changedAt: Date.now(),
-        url,
-      };
-      setPage((previous) => openNext(previous, url));
+      const minStartCount = showPage(command.taskId, url);
       if (!(await waitUntilSettled(minStartCount, deadline))) {
         return unclearFailure(command);
       }
       return requireScreen(command, await readAfter(command, deadline));
     },
-    [readAfter, waitUntilSettled],
+    [readAfter, showPage, waitUntilSettled],
   );
 
   // 한 번 누르고, 화면이 멈추면 다시 읽음
@@ -249,7 +268,9 @@ export function usePageCommands() {
         Date.parse(command.expiresAt) - SEND_MARGIN_MS,
         Date.now() + MIN_RUN_MS,
       );
-      const hasPage = () => webViewRef.current !== null;
+      // 다른 작업이 연 페이지를 읽으면 그 내용을 이 작업의 결과로 답하게 되므로, 페이지가 없는 것으로 봄
+      const hasPage = () =>
+        webViewRef.current !== null && openTaskIdRef.current === command.taskId;
       const check = () =>
         checkBeforeRun(command, {
           waitForPage: async () => hasPage() && (await waitUntilSettled(0, deadline)),
@@ -284,11 +305,15 @@ export function usePageCommands() {
     [clickAndRead, openAndRead, runCommand, waitUntilSettled],
   );
 
-  const closePage = useCallback(() => setPage(null), []);
+  const closePage = useCallback(() => {
+    openTaskIdRef.current = null;
+    setPages(NO_PAGES);
+  }, []);
 
   return {
-    page,
+    pages,
     closePage,
+    reopenPage,
     webViewRef,
     handleMessage,
     handleNavigationRequest,
