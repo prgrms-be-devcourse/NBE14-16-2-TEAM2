@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler,
   FlatList,
@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { toWorkKey } from '@/browser/command-permission';
+import { isBrowserFirst, toWork, type ViewChoice } from '@/browser/command-permission';
 import { useCommandLoop } from '@/browser/use-command-loop';
 import { usePageCommands } from '@/browser/use-page-commands';
 import { canDecide } from '@/chat/can-decide';
@@ -35,11 +35,12 @@ export default function ChatScreen() {
   const commands = usePageCommands();
   const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage);
 
-  // 일이 시작되면 저절로 브라우저를 보여 주고, 사용자가 대화로 돌아오면 그 일이 끝날 때까지 다시 바꾸지 않음
-  const workKey = toWorkKey(activeTasks);
-  const [closedWorkKey, setClosedWorkKey] = useState<string | null>(null);
-  const hasBrowser = workKey !== null && commands.page !== null;
-  const isBrowserShown = hasBrowser && closedWorkKey !== workKey;
+  // 일이 시작되면 저절로 브라우저를 보여 주고, 사용자가 화면을 바꾸면 그 일이 끝날 때까지 그대로 둠
+  const work = useMemo(() => toWork(conversation?.activeTasks ?? []), [conversation]);
+  const workKey = work?.key ?? null;
+  const [viewChoice, setViewChoice] = useState<ViewChoice | null>(null);
+  const hasBrowser = work !== null && commands.page !== null;
+  const isBrowserShown = hasBrowser && isBrowserFirst(work, viewChoice);
 
   // 브라우저에 가려진 서버의 안내. 반영됐는지 확인하지 못했다는 안내도 대화의 메시지로 옴
   const latest = conversation?.messages.at(-1);
@@ -50,11 +51,11 @@ export default function ChatScreen() {
   // 다른 탭에 있을 때는 뒤로 가기를 가로채지 않음
   useFocusEffect(
     useCallback(() => {
-      if (!isBrowserShown) {
+      if (!isBrowserShown || workKey === null) {
         return;
       }
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        setClosedWorkKey(workKey);
+        setViewChoice({ workKey, isBrowser: false });
         return true;
       });
       return () => subscription.remove();
@@ -65,8 +66,11 @@ export default function ChatScreen() {
   const listRef = useRef<FlatList<Message>>(null);
 
   // FlatList의 scrollToEnd는 아직 그리지 않은 카드의 높이를 어림해 끝까지 가지 못함. 실제 내용의 끝으로 이동
+  // 새 카드가 화면에 그려지기 전에 부르면 그 전의 끝까지만 가므로, 다음 프레임에 이동
   const scrollToLatest = useCallback(() => {
-    listRef.current?.getScrollResponder()?.scrollToEnd({ animated: false });
+    requestAnimationFrame(() => {
+      listRef.current?.getScrollResponder()?.scrollToEnd({ animated: false });
+    });
   }, []);
 
   useEffect(() => {
@@ -99,7 +103,7 @@ export default function ChatScreen() {
         <NoticeBar
           text={status}
           action={hasBrowser ? (isBrowserShown ? '대화 보기' : '브라우저 보기') : null}
-          onPress={() => setClosedWorkKey(isBrowserShown ? workKey : null)}
+          onPress={() => setViewChoice({ workKey, isBrowser: !isBrowserShown })}
         />
       )}
       {hiddenNotice !== null && (
