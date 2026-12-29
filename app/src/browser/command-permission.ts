@@ -15,13 +15,16 @@ export function mayHaveCommand({ status, reconciliationRequired }: ActiveTask): 
 export type Work = { key: string; isWaitingForUser: boolean };
 
 // 지금 하는 일. 명령이 있을 작업이 없으면 null
-// 사용자를 기다리는 작업이 남아 있어도, 앱이 진행 중인 작업을 먼저 고름
+// 반영됐는지 모르는 작업은 확인될 때까지 목록에 남으므로, 진행 중인 작업과 사용자를 기다리는 작업보다 뒤에 고름
 export function toWork(activeTasks: ActiveTask[]): Work | null {
-  const tasks = activeTasks.filter(mayHaveCommand);
-  const task = tasks.find((candidate) => !isWaitingForUser(candidate)) ?? tasks.at(0);
-  if (!task) {
+  const candidates = activeTasks.filter(mayHaveCommand);
+  if (candidates.length === 0) {
     return null;
   }
+  const task =
+    candidates.find((candidate) => !isWaitingForUser(candidate) && !candidate.reconciliationRequired) ??
+    activeTasks.findLast(isWaitingForUser) ??
+    candidates[0];
   return {
     key: `${task.taskId}:${task.planVersion}:${toStep(task)}`,
     isWaitingForUser: isWaitingForUser(task),

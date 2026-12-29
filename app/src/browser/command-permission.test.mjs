@@ -79,3 +79,22 @@ test('답을 기다리는 작업이 남아 있어도 진행 중인 작업에서�
     assert.equal(isBrowserFirst(work, closed), true);
   }
 });
+
+test('반영됐는지 모른 채 멈춘 작업이 남아 있어도 다음 작업의 화면을 보여 줌', () => {
+  for (const status of ['PLANNING', 'EXECUTING']) {
+    const stuck = { ...TASK, status, reconciliationRequired: true };
+    const running = { ...TASK, taskId: 2, planVersion: null, status: 'PLANNING' };
+    const asking = { ...running, planVersion: 1, status: 'AWAITING_APPROVAL' };
+
+    // 멈춘 작업에서 대화 보기를 눌렀어도 다음 작업이 페이지를 열면 브라우저를 보여 줌
+    const opening = toWork([stuck, running]);
+    assert.equal(opening.key, toWork([running]).key, status);
+    assert.equal(isBrowserFirst(opening, { workKey: toWork([stuck]).key, isBrowser: false }), true, status);
+
+    // 다음 작업에서 브라우저 보기를 눌렀어도 승인 카드가 오면 대화를 보여 줌
+    const waiting = toWork([stuck, asking]);
+    assert.equal(isBrowserFirst(waiting, null), false, status);
+    assert.equal(isBrowserFirst(waiting, { workKey: opening.key, isBrowser: true }), false, status);
+    assert.equal(isBrowserFirst(waiting, { workKey: toWork([stuck]).key, isBrowser: true }), false, status);
+  }
+});
