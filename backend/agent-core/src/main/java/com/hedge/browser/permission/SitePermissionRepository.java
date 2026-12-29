@@ -6,6 +6,8 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 // save를 노출하지 않으려고 JpaRepository를 쓰지 않음
@@ -35,24 +37,39 @@ interface SitePermissionRepository extends Repository<SitePermission, Long> {
     @Query("SELECT s.id FROM SitePermission s WHERE s.userId = :userId AND s.siteOrigin = :siteOrigin")
     Optional<Long> findId(long userId, String siteOrigin);
 
-    @Query(nativeQuery = true, value = "SELECT id FROM site_permissions WHERE id = :id FOR UPDATE")
-    Optional<Long> lock(long id);
+    @Query("SELECT s.status FROM SitePermission s WHERE s.userId = :userId AND s.siteOrigin = :siteOrigin")
+    Optional<SitePermissionStatus> findStatus(long userId, String siteOrigin);
+
+    // 호출한 트랜잭션이 보는 시점과 상관없이 지금 커밋된 상태. 연결을 하나 더 씀
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED, readOnly = true)
+    default Optional<SitePermissionStatus> findCommittedStatus(long userId, String siteOrigin) {
+        return findStatus(userId, siteOrigin);
+    }
+
+    // ID로 잠그면 PRIMARY만 잠겨, UNIQUE부터 잠그는 findAllowedIdForShare와 순서가 엇갈릴 수 있음. 그래서 같은 키로 찾음
+    @Query(nativeQuery = true, value = """
+        SELECT id FROM site_permissions WHERE user_id = :userId AND site_origin = :siteOrigin FOR UPDATE
+        """)
+    Optional<Long> lock(long userId, String siteOrigin);
 
     @Query(nativeQuery = true, value = "SELECT id FROM users WHERE id = :userId FOR UPDATE")
     Optional<Long> lockUser(long userId);
 
-    // 이미 허용한 사이트면 시각을 유지. MySQL은 왼쪽부터 대입하므로 status를 마지막에 바꿔야 함
+    // 기록이 없는 것을 확인한 뒤에만 호출. 있으면 다른 요청이 잠근 행을 기다리게 됨
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(nativeQuery = true, value = """
         INSERT INTO site_permissions (user_id, site_origin, status, allowed_at, revoked_at, created_at, updated_at)
-        VALUES (:userId, :siteOrigin, 'ALLOWED', :now, NULL, :now, :now) AS new
-        ON DUPLICATE KEY UPDATE
-            allowed_at = IF(site_permissions.status = 'ALLOWED', site_permissions.allowed_at, new.allowed_at),
-            updated_at = IF(site_permissions.status = 'ALLOWED', site_permissions.updated_at, new.updated_at),
-            revoked_at = NULL,
-            status = 'ALLOWED'
+        VALUES (:userId, :siteOrigin, 'ALLOWED', :now, NULL, :now, :now)
         """)
     void allow(long userId, String siteOrigin, Instant now);
+
+    // 해제 상태였을 때만 1. 이미 허용했으면 시각을 유지. lock으로 잠근 PRIMARY만 쓰고 UNIQUE는 다시 잠그지 않음
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+        UPDATE SitePermission s SET s.status = ALLOWED, s.allowedAt = :now, s.revokedAt = NULL, s.updatedAt = :now
+        WHERE s.id = :id AND s.status = REVOKED
+        """)
+    int allowAgain(long id, Instant now);
 
     // 기록이 없을 때만 넣고 1. 해제한 기록이 있어도 그대로 두고 0. 없는 사용자면 넣지 않고 0
     @Transactional

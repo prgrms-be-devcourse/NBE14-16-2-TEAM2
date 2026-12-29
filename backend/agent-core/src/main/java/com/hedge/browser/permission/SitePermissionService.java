@@ -3,12 +3,16 @@ package com.hedge.browser.permission;
 import com.hedge.browser.permission.SiteAccess.Decision;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
@@ -52,15 +56,38 @@ public class SitePermissionService {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean allow(long userId, String siteOrigin) {
         Optional<SiteOrigin> site = usable(siteOrigin);
-        site.ifPresent(value -> {
-            // 새 행을 넣으면 외래 키 때문에 사용자 행에 공유 잠금이 걸림. 그 뒤에 메시지를 저장하며 배타 잠금으로 바꾸면
-            // 동시 요청끼리 교착되므로 먼저 잠금. 순서는 해제와 같이 권한 행 → 사용자 행
-            // 없는 행을 잠그면 REPEATABLE_READ에서 틈이 잠겨 동시에 처음 허용할 때 교착되므로 있을 때만 잠금
-            permissionRepository.findId(userId, value.value()).ifPresent(permissionRepository::lock);
-            permissionRepository.lockUser(userId);
-            permissionRepository.allow(userId, value.value(), Instant.now());
-        });
+        site.ifPresent(value -> allowUsable(userId, value.value()));
         return site.isPresent();
+    }
+
+    // 잠금 순서는 다른 요청과 같이 권한 행 → 사용자 행. 권한 행은 UNIQUE → PRIMARY
+    private void allowUsable(long userId, String siteOrigin) {
+        // 없는 행을 잠그면 REPEATABLE_READ에서 틈이 잠겨 동시에 처음 허용할 때 교착되므로 있을 때만 잠금
+        Optional<Long> locked = permissionRepository.findId(userId, siteOrigin)
+            .flatMap(id -> permissionRepository.lock(userId, siteOrigin));
+        if (locked.isPresent()) {
+            permissionRepository.allowAgain(locked.get(), Instant.now());
+            return;
+        }
+        // 새 행을 넣으면 외래 키 때문에 사용자 행에 공유 잠금이 걸림. 그 뒤에 메시지를 저장하며 배타 잠금으로 바꾸면
+        // 동시 요청끼리 교착되므로 먼저 잠금. 잠근 동안에는 다른 요청이 이 사용자의 새 행을 넣지 못함
+        permissionRepository.lockUser(userId);
+        // 기다리는 동안 다른 요청이 넣었을 수 있음. 사용자 행을 잠근 채 그 행을 기다리면 순서가 뒤집히므로 잠그지 않고 읽음
+        SitePermissionStatus latest = findLatestStatus(userId, siteOrigin).orElse(null);
+        if (latest == null) {
+            permissionRepository.allow(userId, siteOrigin, Instant.now());
+        } else if (latest == SitePermissionStatus.REVOKED) {
+            // 허용하는 도중에 해제까지 끝남. 되살리지 않고 모두 취소. 작업을 잠근 카드 답변은 해제가 그 작업을 기다려 여기에 오지 않음
+            throw new ConcurrencyFailureException("Site permission was revoked while it was being allowed");
+        }
+    }
+
+    // READ_COMMITTED가 아니면 다시 조회해도 트랜잭션이 처음 읽은 시점의 내용을 보므로 새 트랜잭션으로 읽음
+    private Optional<SitePermissionStatus> findLatestStatus(long userId, String siteOrigin) {
+        Integer isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
+        return Objects.equals(isolation, TransactionDefinition.ISOLATION_READ_COMMITTED)
+            ? permissionRepository.findStatus(userId, siteOrigin)
+            : permissionRepository.findCommittedStatus(userId, siteOrigin);
     }
 
     // 성공 화면을 알고 있는 연습용 사이트(practice/)인지. local 프로필이 아니면 항상 false
