@@ -11,14 +11,43 @@ export function mayHaveCommand({ status, reconciliationRequired }: ActiveTask): 
   );
 }
 
-// 지금 하는 일을 구분하는 값. 명령이 있을 작업이 없으면 null
-// 같은 작업이어도 제안을 만들 때(read)와 승인한 뒤 실행할 때(write)는 다른 일로 봄
-export function toWorkKey(activeTasks: ActiveTask[]): string | null {
-  const task = activeTasks.find(mayHaveCommand);
+// 화면에 보여 줄 일. key는 일을 구분하는 값
+export type Work = { key: string; isWaitingForUser: boolean };
+
+// 지금 하는 일. 명령이 있을 작업이 없으면 null
+// 사용자를 기다리는 작업이 남아 있어도, 앱이 진행 중인 작업을 먼저 고름
+export function toWork(activeTasks: ActiveTask[]): Work | null {
+  const tasks = activeTasks.filter(mayHaveCommand);
+  const task = tasks.find((candidate) => !isWaitingForUser(candidate)) ?? tasks.at(0);
   if (!task) {
     return null;
   }
-  return `${task.taskId}:${task.planVersion}:${task.status === 'PLANNING' ? 'read' : 'write'}`;
+  return {
+    key: `${task.taskId}:${task.planVersion}:${toStep(task)}`,
+    isWaitingForUser: isWaitingForUser(task),
+  };
+}
+
+// 같은 작업이어도 제안을 만들 때(read), 승인한 뒤 실행할 때(write), 사용자를 기다릴 때(wait)는 다른 일로 봄
+function toStep(task: ActiveTask): string {
+  if (isWaitingForUser(task)) {
+    return 'wait';
+  }
+  return task.status === 'PLANNING' ? 'read' : 'write';
+}
+
+// 반영됐는지 확인하는 중이어도 사용자의 답이나 승인이 필요할 수 있음
+function isWaitingForUser({ status }: ActiveTask): boolean {
+  return status === 'AWAITING_INPUT' || status === 'AWAITING_APPROVAL';
+}
+
+// 사용자가 대화 보기나 브라우저 보기를 누른 기록
+export type ViewChoice = { workKey: string; isBrowser: boolean };
+
+// 브라우저를 앞에 보여 줄지. 사용자가 고른 화면은 그 일에만 적용하고,
+// 고르지 않았으면 앱이 조작할 때는 브라우저를, 사용자를 기다릴 때는 대화를 보여 줌
+export function isBrowserFirst(work: Work, choice: ViewChoice | null): boolean {
+  return choice?.workKey === work.key ? choice.isBrowser : !work.isWaitingForUser;
 }
 
 // 서버의 작업 상태로 승인 정보를 만듦
