@@ -5,7 +5,7 @@ export type Decision = 'APPROVE' | 'REJECT';
 
 export type Field = { label: string; value: string };
 
-type Option = { id: string; label: string };
+export type Option = { id: string; label: string };
 
 export type PlanPayload = {
   planVersion: number;
@@ -26,20 +26,23 @@ export type ResultPayload = {
   fields: Field[];
 };
 
+export type QuestionPayload = { options: Option[] }; // 선택지가 없으면 빈 배열
+
+export type SitePermissionPayload = { siteOrigin: string; options: Option[] };
+
+export type HandoffPayload = {
+  reason: 'LOGIN' | 'VERIFICATION' | 'CAPTCHA' | 'PAYMENT' | 'BLOCKED';
+  siteOrigin: string;
+  options: Option[];
+};
+
 // type에 따라 payload의 모양이 정해짐
 type Card =
   | { type: 'TEXT'; payload: null }
-  | { type: 'QUESTION'; payload: { options: Option[] } }
-  | { type: 'SITE_PERMISSION'; payload: { siteOrigin: string; options: Option[] } }
+  | { type: 'QUESTION'; payload: QuestionPayload }
+  | { type: 'SITE_PERMISSION'; payload: SitePermissionPayload }
   | { type: 'PLAN'; payload: PlanPayload }
-  | {
-      type: 'HANDOFF';
-      payload: {
-        reason: 'LOGIN' | 'VERIFICATION' | 'CAPTCHA' | 'PAYMENT' | 'BLOCKED';
-        siteOrigin: string;
-        options: Option[];
-      };
-    }
+  | { type: 'HANDOFF'; payload: HandoffPayload }
   | { type: 'RESULT'; payload: ResultPayload };
 
 export type Message = Card & {

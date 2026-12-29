@@ -10,12 +10,14 @@ import {
   View,
 } from 'react-native';
 
-import { isBrowserFirst, toWork, type ViewChoice } from '@/browser/command-permission';
+import type { Conversation } from '@/api/messages';
+import { isBrowserFirst, toWork, type ViewChoice, type Work } from '@/browser/command-permission';
 import { useCommandLoop } from '@/browser/use-command-loop';
 import { usePageCommands } from '@/browser/use-page-commands';
+import { canAnswer, findWaitingCard } from '@/chat/can-answer';
 import { canDecide } from '@/chat/can-decide';
 import type { Message } from '@/chat/messages';
-import { toPlanKey } from '@/chat/plan-locks';
+import { toAnswerKey, toPlanKey } from '@/chat/plan-locks';
 import { useChat } from '@/chat/use-chat';
 import { useChatActions } from '@/chat/use-chat-actions';
 import { BrowserView } from '@/components/browser-view';
@@ -29,18 +31,38 @@ import { Spacing } from '@/constants/theme';
 // 채팅 화면. 앱이 페이지를 조작하는 동안에는 대화 대신 브라우저를 보여 줌
 export default function ChatScreen() {
   const { conversation, error, refresh } = useChat();
-  const { error: actionError, clearError, lockedPlans, send, decide } = useChatActions(refresh);
+  const {
+    error: actionError,
+    reflectedText,
+    clearError,
+    lockedCards,
+    send,
+    decide,
+    answer,
+  } = useChatActions(conversation, refresh);
+  const messages = conversation?.messages ?? [];
   const activeTasks = conversation?.activeTasks ?? [];
 
   const commands = usePageCommands();
   const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage);
 
   // 일이 시작되면 저절로 브라우저를 보여 주고, 사용자가 화면을 바꾸면 그 일이 끝날 때까지 그대로 둠
-  const work = useMemo(() => toWork(conversation?.activeTasks ?? []), [conversation]);
+  const { work, isHandoff } = useMemo(() => toView(conversation, lockedCards), [conversation, lockedCards]);
   const workKey = work?.key ?? null;
   const [viewChoice, setViewChoice] = useState<ViewChoice | null>(null);
   const hasBrowser = work !== null && commands.page !== null;
   const isBrowserShown = hasBrowser && isBrowserFirst(work, viewChoice);
+  // 직접 하기 카드를 기다리며 브라우저를 볼 때만 페이지를 만질 수 있음
+  const isUserControl = isHandoff && isBrowserShown;
+
+  // 질문을 기다리면 입력칸의 글은 그 질문의 답. 질문을 남겨 두고 새 요청을 보낼 수도 있음
+  const question = findWaitingCard('QUESTION', messages, activeTasks);
+  const [skippedQuestionId, setSkippedQuestionId] = useState<number | null>(null);
+  const isReplying = question !== null && question.id !== skippedQuestionId;
+
+  function handleSend(text: string) {
+    return isReplying ? answer(question.taskId, question.id, { text }) : send(text);
+  }
 
   // 브라우저에 가려진 서버의 안내. 반영됐는지 확인하지 못했다는 안내도 대화의 메시지로 옴
   const latest = conversation?.messages.at(-1);
@@ -83,10 +105,11 @@ export default function ChatScreen() {
 
   // 누른 카드는 최신 대화를 받을 때까지 다시 누를 수 없음
   function isWaiting(message: Message) {
-    const isLocked =
-      message.type === 'PLAN' &&
-      lockedPlans.has(toPlanKey(message.taskId, message.payload.planVersion));
-    return !isLocked && canDecide(message, activeTasks);
+    if (message.type === 'PLAN') {
+      const isLocked = lockedCards.has(toPlanKey(message.taskId, message.payload.planVersion));
+      return !isLocked && canDecide(message, activeTasks);
+    }
+    return !lockedCards.has(toAnswerKey(message.id)) && canAnswer(message, activeTasks);
   }
 
   // 브라우저가 앞에 있으면 위에, 대화에서는 입력칸 바로 위에 표시. 대화에서도 위에 두면 키보드가 입력칸을 가림
@@ -99,9 +122,9 @@ export default function ChatScreen() {
 
   return (
     <ThemedView style={styles.container}>
-      {workKey !== null && (
+      {workKey !== null && (hasBrowser || !isHandoff) && (
         <NoticeBar
-          text={status}
+          text={isHandoff ? HANDOFF_NOTICE[isBrowserShown ? 'browser' : 'chat'] : status}
           action={hasBrowser ? (isBrowserShown ? '대화 보기' : '브라우저 보기') : null}
           onPress={() => setViewChoice({ workKey, isBrowser: !isBrowserShown })}
         />
@@ -113,9 +136,14 @@ export default function ChatScreen() {
 
       <View style={styles.container}>
         {/* 대화를 보는 동안에도 닫지 않고 뒤에 둠. 닫으면 승인한 뒤 이어서 입력할 화면이 사라짐 */}
-        <View style={StyleSheet.absoluteFill}>
-          <BrowserView commands={commands} />
-        </View>
+        {/* 직접 할 때만 키보드에 맞춰 줄임. 평소에 줄이면 조작 중인 페이지의 모양이 바뀜 */}
+        <KeyboardAvoidingView
+          behavior="padding"
+          enabled={isUserControl}
+          keyboardVerticalOffset={headerHeight}
+          style={StyleSheet.absoluteFill}>
+          <BrowserView commands={commands} isUserControl={isUserControl} />
+        </KeyboardAvoidingView>
 
         {/* display: none으로 숨기면 그동안 온 카드의 높이를 몰라 끝까지 스크롤하지 못하므로 투명하게만 함 */}
         <ThemedView
@@ -129,13 +157,14 @@ export default function ChatScreen() {
             style={styles.container}>
             <FlatList
               ref={listRef}
-              data={conversation?.messages ?? []}
+              data={messages}
               keyExtractor={(message) => String(message.id)}
               renderItem={({ item }) => (
                 <MessageItem
                   message={item}
                   isWaiting={isWaiting(item)}
                   onDecide={(decision, planVersion) => decide(item.taskId, decision, planVersion)}
+                  onAnswer={(optionId) => answer(item.taskId, item.id, { optionId })}
                 />
               )}
               ListEmptyComponent={
@@ -152,12 +181,43 @@ export default function ChatScreen() {
               contentContainerStyle={styles.messages}
             />
             {!isBrowserShown && errorNotices}
-            <ChatInput onSend={send} />
+            {question !== null && (
+              <NoticeBar
+                text={isReplying ? `답장: ${question.content}` : '답을 기다리는 질문이 있어요.'}
+                action={isReplying ? '새 요청 쓰기' : '질문에 답하기'}
+                onPress={() => setSkippedQuestionId(isReplying ? question.id : null)}
+              />
+            )}
+            <ChatInput
+              placeholder={isReplying ? '답을 입력하세요' : '메시지를 입력하세요'}
+              reflectedText={reflectedText}
+              onSend={handleSend}
+            />
           </KeyboardAvoidingView>
         </ThemedView>
       </View>
     </ThemedView>
   );
+}
+
+const HANDOFF_NOTICE = {
+  chat: '직접 할 일이 있어요.',
+  browser: '직접 할 일을 마치면 대화로 돌아가 계속을 눌러 주세요.',
+};
+
+// 화면에 보여 줄 일. 앱이 진행 중인 작업이 없고 직접 하기 카드를 기다리면 그 카드의 일을 보여 줌
+// 진행 중인 작업이 있으면 같은 브라우저를 쓰므로 사용자가 만질 수 없음. 계속을 누른 카드도 바로 막음
+function toView(
+  conversation: Conversation | null,
+  lockedCards: ReadonlySet<string>,
+): { work: Work | null; isHandoff: boolean } {
+  const { messages = [], activeTasks = [] } = conversation ?? {};
+  const work = toWork(activeTasks);
+  const card = findWaitingCard('HANDOFF', messages, activeTasks);
+  if ((work !== null && !work.isWaitingForUser) || !card || lockedCards.has(toAnswerKey(card.id))) {
+    return { work, isHandoff: false };
+  }
+  return { work: { key: `handoff:${card.id}`, isWaitingForUser: true }, isHandoff: true };
 }
 
 const styles = StyleSheet.create({
