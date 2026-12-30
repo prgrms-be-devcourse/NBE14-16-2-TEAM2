@@ -1106,7 +1106,44 @@
         {"t": 9, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
         {"t": 86000, "do": "ANSWER", "option": "UNSURE", "about": [505], "expect": {"status": "AWAITING_INPUT", "reconciliationRequired": true}},
         {"t": 86409, "do": "EXPIRE_WAIT", "expect": {"status": "EXPIRED", "reconciliationRequired": true}}
-      ], "expected": {"taskStatus": "EXPIRED", "reconciliationRequired": true}}
+      ], "expected": {"taskStatus": "EXPIRED", "reconciliationRequired": true}},
+      {"case": "FIRST_DELIVERY_FAILURE_KEEPS_APPROVAL_BY_COUNT", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 5, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 504}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "REDELIVERED_FAILURE_NEEDS_NEW_APPROVAL_BY_COUNT", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 505}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 5, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "FIRST_DELIVERY_LATE_FAILURE_CLEARS_FLAG_BY_COUNT", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 2, "do": "CANCEL", "expect": {"status": "CANCELED", "reconciliationRequired": true}},
+        {"t": 3, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "SCREEN_CHANGED", "expect": {"httpStatus": 204}}
+      ], "expected": {"taskStatus": "CANCELED", "reconciliationRequired": false}},
+      {"case": "REDELIVERED_LATE_FAILURE_KEEPS_FLAG_BY_COUNT", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 505}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 6, "do": "CANCEL", "expect": {"status": "CANCELED", "reconciliationRequired": true}},
+        {"t": 7, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "SCREEN_CHANGED", "expect": {"httpStatus": 204}}
+      ], "expected": {"taskStatus": "CANCELED", "reconciliationRequired": true}},
+      {"case": "MODEL_QUESTION_BECOMES_THE_SERVER_CARD", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 5, "do": "RESULT", "id": 505, "status": "DONE", "errorCode": null, "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ASK_USER", "by": "MODEL", "expect": {"card": "SERVER_CONFIRMATION", "about": [505]}},
+        {"t": 60, "do": "ANSWER", "option": "APPLIED", "about": [505], "expect": {"status": "COMPLETED", "reconciliationRequired": false}}
+      ], "expected": {"taskStatus": "COMPLETED", "reconciliationRequired": false}},
+      {"case": "MODEL_QUESTION_WITHOUT_WRITES_RETURNS_TO_THE_LOOP", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ASK_USER", "by": "MODEL", "expect": {"card": "MODEL_QUESTION", "about": []}},
+        {"t": 60, "do": "ANSWER", "option": null, "about": [], "expect": {"status": "PLANNING", "reconciliationRequired": false}}
+      ], "expected": {"taskStatus": "PLANNING", "reconciliationRequired": false}}
     ],
     "phoneStarts": [
       {"case": "FIRST_DELIVERY_STARTS", "isWrite": true, "record": "NONE", "remaining": "ENOUGH", "canSaveStarted": true, "expected": {"execute": true, "report": null}},
@@ -1204,7 +1241,8 @@
       {"case": "TOKEN_MOVED_TO_OTHER_USER", "userId": 1, "deviceId": null, "devices": [{"id": 7, "userId": 1, "token": null, "updatedAt": "2027-01-05T07:00:00+09:00"}, {"id": 8, "userId": 2, "token": "T7", "updatedAt": "2027-01-05T07:30:00+09:00"}], "expected": {"deviceId": null, "token": null, "savedToTask": false}},
       {"case": "BRIEFING_PICKS_ONE_DEVICE", "userId": 1, "deviceId": null, "devices": [{"id": 7, "userId": 1, "token": "T7", "updatedAt": "2027-01-05T07:00:00+09:00"}, {"id": 8, "userId": 1, "token": "T8", "updatedAt": "2027-01-05T07:30:00+09:00"}], "expected": {"deviceId": 8, "token": "T8", "savedToTask": false}},
       {"case": "SAME_TIME_PICKS_LARGER_ID", "userId": 1, "deviceId": null, "devices": [{"id": 8, "userId": 1, "token": "T8", "updatedAt": "2027-01-05T07:00:00+09:00"}, {"id": 7, "userId": 1, "token": "T7", "updatedAt": "2027-01-05T07:00:00+09:00"}], "expected": {"deviceId": 8, "token": "T8", "savedToTask": false}},
-      {"case": "NO_DEVICE_WITH_TOKEN", "userId": 1, "deviceId": null, "devices": [{"id": 7, "userId": 1, "token": null, "updatedAt": "2027-01-05T07:00:00+09:00"}], "expected": {"deviceId": null, "token": null, "savedToTask": false}}
+      {"case": "NO_DEVICE_WITH_TOKEN", "userId": 1, "deviceId": null, "devices": [{"id": 7, "userId": 1, "token": null, "updatedAt": "2027-01-05T07:00:00+09:00"}], "expected": {"deviceId": null, "token": null, "savedToTask": false}},
+      {"case": "NEWER_DEVICE_WITHOUT_TOKEN_IS_SKIPPED", "userId": 1, "deviceId": null, "devices": [{"id": 7, "userId": 1, "token": "T7", "updatedAt": "2027-01-05T07:00:00+09:00"}, {"id": 8, "userId": 1, "token": null, "updatedAt": "2027-01-05T07:30:00+09:00"}], "expected": {"deviceId": 7, "token": "T7", "savedToTask": false}}
     ],
     "notificationRequests": {
       "APP": {"taskId": 35, "userId": 1, "deviceId": 7, "kind": "APP_REQUIRED", "taskVersion": 9, "occurredAt": "2027-01-05T09:02:00+09:00", "notAfter": "2027-01-06T09:02:00+09:00"},
@@ -1234,6 +1272,37 @@
     "pushData": {
       "valid": {"taskId": 35},
       "invalid": [{"taskId": "35"}, {"taskId": 35, "status": "AWAITING_APP"}, {"taskId": 35, "siteOrigin": "https://example.com"}, {"taskId": 35, "userId": 1}, {"taskId": 35, "url": "/chat"}, {"taskId": 35, "content": "신청할까요?"}, {}]
-    }
+    },
+    "deliveryEvidence": [
+      {"case": "NEVER_DELIVERED_IS_NOT_SUBMITTED", "type": "CLICK", "deliveries": 0, "result": null, "expected": {"judgement": "SETTLED", "approvalUsedUp": false}},
+      {"case": "FIRST_DELIVERY_FAILURE_IS_EVIDENCE", "type": "CLICK", "deliveries": 1, "result": {"status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND"}, "expected": {"judgement": "SETTLED", "approvalUsedUp": false}},
+      {"case": "FIRST_DELIVERY_VALUE_MISMATCH_NEEDS_NEW_APPROVAL", "type": "CLICK", "deliveries": 1, "result": {"status": "FAILED", "errorCode": "VALUE_MISMATCH"}, "expected": {"judgement": "SETTLED", "approvalUsedUp": true}},
+      {"case": "REDELIVERED_FAILURE_IS_NOT_EVIDENCE", "type": "CLICK", "deliveries": 2, "result": {"status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND"}, "expected": {"judgement": "UNPROVEN", "approvalUsedUp": true}},
+      {"case": "UNKNOWN_COUNT_IS_NOT_EVIDENCE", "type": "CLICK", "deliveries": null, "result": {"status": "FAILED", "errorCode": "PAGE_LOAD_FAILED"}, "expected": {"judgement": "UNPROVEN", "approvalUsedUp": true}},
+      {"case": "FIRST_DELIVERY_RESULT_UNKNOWN_STAYS_UNKNOWN", "type": "CLICK", "deliveries": 1, "result": {"status": "FAILED", "errorCode": "RESULT_UNKNOWN"}, "expected": {"judgement": "UNRESOLVED", "approvalUsedUp": true}},
+      {"case": "FIRST_DELIVERY_WITHOUT_RESULT", "type": "CLICK", "deliveries": 1, "result": null, "expected": {"judgement": "UNRESOLVED", "approvalUsedUp": true}}
+    ],
+    "modelQuestions": [
+      {"case": "MODEL_QUESTION_WITH_UNKNOWN_SUBMIT", "tool": "QUESTION", "taskStatus": "EXECUTING", "reconciliationRequired": true, "startedGuarantee": true, "writes": [{"commandId": 505, "type": "CLICK", "planVersion": 1, "sent": true, "result": {"status": "DONE", "errorCode": null}}], "expected": {"card": "SERVER_CONFIRMATION", "about": [505], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": true}},
+      {"case": "MODEL_QUESTION_WITHOUT_UNKNOWN_WRITE", "tool": "QUESTION", "taskStatus": "EXECUTING", "reconciliationRequired": false, "startedGuarantee": true, "writes": [], "expected": {"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": false}},
+      {"case": "MODEL_QUESTION_AFTER_FILLED_FIELD", "tool": "QUESTION", "taskStatus": "EXECUTING", "reconciliationRequired": false, "startedGuarantee": true, "writes": [{"commandId": 503, "type": "INPUT", "planVersion": 1, "sent": true, "result": {"status": "DONE", "errorCode": null}}], "expected": {"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": false}},
+      {"case": "MODEL_QUESTION_AFTER_FIRST_DELIVERY_FAILURE", "tool": "QUESTION", "taskStatus": "EXECUTING", "reconciliationRequired": false, "startedGuarantee": true, "writes": [{"commandId": 505, "type": "CLICK", "planVersion": 1, "sent": true, "result": {"status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND"}, "deliveries": 1}], "expected": {"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": false}},
+      {"case": "MODEL_QUESTION_AFTER_REDELIVERED_FAILURE", "tool": "QUESTION", "taskStatus": "EXECUTING", "reconciliationRequired": true, "startedGuarantee": true, "writes": [{"commandId": 505, "type": "CLICK", "planVersion": 1, "sent": true, "result": {"status": "FAILED", "errorCode": "PAGE_LOAD_FAILED"}, "deliveries": 2}], "expected": {"card": "SERVER_CONFIRMATION", "about": [505], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": true}},
+      {"case": "MODEL_QUESTION_WITH_FIELD_AND_SUBMIT_UNKNOWN", "tool": "QUESTION", "taskStatus": "EXECUTING", "reconciliationRequired": true, "startedGuarantee": true, "writes": [{"commandId": 503, "type": "INPUT", "planVersion": 1, "sent": true, "result": {"status": "FAILED", "errorCode": "RESULT_UNKNOWN"}}, {"commandId": 605, "type": "CLICK", "planVersion": 2, "sent": true, "result": null}], "expected": {"card": "SERVER_CONFIRMATION", "about": [503, 605], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": true}}
+    ],
+    "tokenInvalidations": [
+      {"case": "UNREGISTERED_SAME_TOKEN_IS_CLEARED", "sentToken": "T7", "currentToken": "T7", "unregistered": true, "expected": {"clearToken": true}},
+      {"case": "UNREGISTERED_AFTER_TOKEN_REPLACED", "sentToken": "T7", "currentToken": "T9", "unregistered": true, "expected": {"clearToken": false}},
+      {"case": "UNREGISTERED_AFTER_TOKEN_REMOVED", "sentToken": "T7", "currentToken": null, "unregistered": true, "expected": {"clearToken": false}},
+      {"case": "OTHER_REJECTION_KEEPS_TOKEN", "sentToken": "T7", "currentToken": "T7", "unregistered": false, "expected": {"clearToken": false}}
+    ],
+    "briefingWrites": [
+      {"case": "BRIEFING_TEXT_IS_SAVED_WITHOUT_LOOP", "written": "새 공지가 2건 있어요.", "expected": {"taskStatus": "COMPLETED", "message": true, "loopCalled": false, "originalRequest": null}},
+      {"case": "EMPTY_WRITE_MEANS_NOTHING_TO_TELL", "written": null, "expected": {"taskStatus": "COMPLETED", "message": false, "loopCalled": false, "originalRequest": null}}
+    ],
+    "briefingReplies": [
+      {"case": "REPLY_TO_BRIEFING_STARTS_NEW_TASK", "briefingTaskStatus": "COMPLETED", "pushDeviceId": 7, "replyDeviceId": 7, "expected": {"newTask": true, "deviceId": 7, "briefingTaskStatus": "COMPLETED", "writeNeedsApproval": true}},
+      {"case": "REPLY_FROM_ANOTHER_PHONE", "briefingTaskStatus": "COMPLETED", "pushDeviceId": 7, "replyDeviceId": 8, "expected": {"newTask": true, "deviceId": 8, "briefingTaskStatus": "COMPLETED", "writeNeedsApproval": true}}
+    ]
   }
 }

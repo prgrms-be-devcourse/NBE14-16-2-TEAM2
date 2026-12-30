@@ -75,19 +75,21 @@ EventOutcome answerOutcome(long taskId, long messageId, String optionId);
 - **기존 `resume()`의 조건은 넓히지 않는다.** 모든 명령 결과가 이 메서드를 부르므로, 넓히면 늦은 결과가 AWAITING_APP을 깨운다.
 - **만료 한 건의 처리:** 41은 작업마다 트랜잭션 하나로 작업 잠금 → 명령 다시 읽기 → `timeout(id, errorCode, completedAt)` → `awaitApp` → 알림 요청을 함께 커밋한다. `timeout`은 PENDING/SENT이고 기한이 지난 명령만 바꾸며, 바꾼 행이 없으면 아무것도 하지 않는다. 다음 입력 명령을 발행할 때 tasks.version이 오르지 않으므로 version만 비교해 판단하지 않는다.
 - **늦은 결과와 history:** TIMEOUT이 된 명령은 completedAt과 errorCode가 있으므로 `CommandHistory`에 실패한 단계로 나온다. errorCode만 전달하고 늦은 화면은 `LoopInput.history`에 넣지 않는다. 병합된 `CommandHistory`는 저장된 화면을 그대로 넣으므로, 41이 completedAt을 저장하기 전에 TIMEOUT의 화면을 빼야 한다.
-- **만료의 뜻(A 담당):** COMMAND_EXPIRED를 받으면 실행하지 않았다고 단정하지 말고 화면을 다시 읽도록 A가 AgentLoop의 지시문에 적는다. B는 코드만 전달한다.
+- **전달 횟수(41):** 병합된 `markSent`는 처음 전달한 시각(`sent_at`)만 남긴다. 41이 전달을 기록하는 같은 UPDATE에서 횟수를 올린다. 저장할 곳은 `browser_commands`의 새 컬럼이 우선 후보다. `payload`는 만든 뒤 바꾸지 않는 값이어서 쓰지 않는다. 컬럼의 이름과 migration 번호는 정하지 않았다. 횟수가 없는 옛 명령은 근거가 없는 것으로 본다. 승인을 다시 쓰는 규칙(40)과 같은 배포에 넣는다.
+- **만료의 뜻(A 담당):** COMMAND_EXPIRED를 받으면 실행하지 않았다고 단정하지 말고 화면을 다시 읽도록 A가 HEDGEV2-41에 맞춰 AgentLoop의 지시문에 적는다. B는 코드만 전달한다.
 - **늦은 워커:** 모델을 호출하는 동안 만료되면 tasks.version이 올라 있으므로 워커의 결과를 버린다.
 - **정체 방지:** 결과 불명으로 멈춘 PLANNING/EXECUTING 작업에 미완료 명령, 큐, 기한이 모두 없으면 영원히 남는다. 그래서 41은 서버가 만든 QUESTION 카드로 AWAITING_INPUT(24시간)에 보낸다. 결과를 아직 기다리는 쓰기(SENT이고 기한 전)가 있으면 묻지 않는다. 답이 오면 `answerOutcome`이 끝내고, 답이 없으면 24시간 뒤 EXPIRED가 된다. 새 상태는 만들지 않는다. 병합된 `TaskRunService`는 이때 상태를 그대로 두고 큐도 등록하지 않으므로, 41이 병합되기 전에는 작업이 멈춰 있다.
+- **모델의 QUESTION 바꾸기(A 제안, D 확인 필요):** 루프가 QUESTION을 돌려줬을 때 그 작업에 반영 여부를 모르는 쓰기가 있으면 41이 모델의 카드 대신 서버의 확인 카드를 저장한다([03의 규칙](03-task-approval.md#사용자-확인으로-종료-130-후보-q15)). 병합된 `TaskRunService`는 모델의 QUESTION을 그대로 보여 주므로 41이 고친다. A는 지시문과 가짜 LLM을 41에 맞춰 고친다.
 
 ### 구현 순서와 파일 소유권 계획
 
-구현할 때의 계획이다. HEDGEV2-18과 64는 develop에 병합됐다. 남은 선행 병합은 **20 → 22-R2** 순서이며 그 뒤에 시작한다. 27은 1.3.0을 기다리지 않는다([Q16](open-questions.md#q16-결과를-확인하는-동안의-사이트-허용-해제)).
+구현할 때의 계획이다. HEDGEV2-18, 20, 64는 develop에 병합됐다. 남은 선행 병합은 **HEDGEV2-22**이며(병합 전, PR을 아직 올리지 않음) 그 뒤에 시작한다. 27은 1.3.0을 기다리지 않는다([Q16](open-questions.md#q16-결과를-확인하는-동안의-사이트-허용-해제)).
 
 | 라인 | 순서 | 시작 조건 |
 |---|---|---|
-| 1 | 40 공통 상태 전이 → 41 만료·복구 | 20, 22-R2 병합. 전이표 변경 후보의 승인 |
-| 2 | 42 브리핑 스케줄러 | 20 병합. 브리핑의 루프 시작 입력을 A가 정함 |
-| 3 | 43 푸시 | 포트 이름과 필드의 합의. 기기 조회 메서드를 A가 추가 |
+| 1 | 40 공통 상태 전이 → 41 만료·복구 | 22 병합. 전이표 변경 후보의 승인 |
+| 2 | 42 브리핑 스케줄러 | A의 브리핑 전용 메서드(HEDGEV2-37)와 설정을 바꾼 시각의 컬럼. `새 내용`의 타입(HEDGEV2-47, A·C) |
+| 3 | 43 푸시 | 포트 이름과 필드의 합의. A가 `DeviceRepository`에 기기 조회와 토큰을 비우는 메서드를 추가 |
 
 | 티켓 | 파일 |
 |---|---|
@@ -95,11 +97,11 @@ EventOutcome answerOutcome(long taskId, long messageId, String optionId);
 | 41 | `BrowserCommand`, `BrowserCommandRepository`, `CommandExpiryService`, `CommandRecoveryService`, `TaskRunService`, `CommandHistory`, `DeliveryGuard`, `BrowserCommandService`의 claim과 결과 저장, 20의 `TaskExpiryService`에 AWAITING_APP을 더하는 부분 |
 | 42 | briefing 패키지, `TaskType`, `TaskSource` |
 | 43 | notification 패키지, `TaskNotificationPort` |
-| 조율 | `QueueJobs`는 통합 담당, `DeviceRepository`는 A, receipt의 `CommandType`은 22가 병합된 뒤 |
+| 조율 | `QueueJobs`는 통합 담당, `DeviceRepository`와 `User`의 설정을 바꾼 시각 컬럼은 A, receipt의 `CommandType`은 22가 병합된 뒤 |
 
 - 40이 메서드의 이름과 뜻을 먼저 병합하고 41은 호출만 한다. 41은 `TaskStateService`를 고치지 않는다.
 - 41과 42는 43의 `TaskNotificationPort`를 상태를 바꾸는 트랜잭션 안에서 부르고, 외부 발송은 43의 워커가 트랜잭션 밖에서 한다. 43보다 먼저 병합하면 아무것도 보내지 않는 구현을 둔다.
 - **겹치는 파일:** `TaskRepository`(40, 41, 42), `QueueJobs`(41, 42, 43), `BrowserCommandService`(41, 27의 뒤 후속 티켓).
-- **migration 번호:** 22-R2의 `response_body`, 42의 설정 변경 시각, 43의 알림 기록(필요할 때)이 같은 번호를 쓸 수 있다. 번호는 병합 직전에 통합 담당이 정하고, 이 계약에서는 정하지 않는다.
+- **migration 번호:** 22의 `response_body`, A가 올릴 설정 변경 시각, 41의 전달 횟수, 43의 알림 기록(필요할 때)이 같은 번호를 쓸 수 있다. develop에는 V1, V2만 있고 22는 V3을 쓰겠다고 요청했으나 답을 받지 못했다. 번호는 병합 직전에 통합 담당이 정하고, 이 계약에서는 정하지 않는다.
 
 관련 테스트: HEDGEV2-12/13/16: 도구·fake loop·20회 제한; -17/18/19: commit rollback, 동시 enqueue/claim, stale version, 루프 반환, 승인값만 사용, worker 재시작.

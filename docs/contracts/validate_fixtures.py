@@ -117,7 +117,7 @@ def judge_write(write, guarantee=True):
         return "UNRESOLVED"
     if result["status"] == "DONE":
         return "UNRESOLVED" if write["type"] == "CLICK" else "SETTLED"
-    return "SETTLED" if guarantee else "UNPROVEN"
+    return "SETTLED" if guarantee and write.get("deliveries", 1) == 1 else "UNPROVEN"
 
 # An ended task can only lose the flag. An unproven failure neither raises nor clears it.
 def needs_confirmation(writes, flagged, ended=False, guarantee=True):
@@ -171,7 +171,7 @@ def expected_wait_expiry(case):
 def is_used_up(write, guarantee=True):
     status = write["status"]
     if status == "FAILED":
-        return not guarantee or write["errorCode"] not in {"ELEMENT_NOT_FOUND", "PAGE_LOAD_FAILED"}
+        return not (guarantee and write.get("deliveries", 1) == 1) or write["errorCode"] not in {"ELEMENT_NOT_FOUND", "PAGE_LOAD_FAILED"}
     if status == "CANCELED":
         return write["sent"]
     return status in {"SENT", "TIMEOUT"} or (status == "DONE" and (write["type"] == "CLICK" or write.get("stoppedMidway", False)))
@@ -366,6 +366,42 @@ def expected_push_target(case):
     chosen = max(mine, key=lambda d: (at(d["updatedAt"]), d["id"]), default=None)
     return {"deviceId": chosen and chosen["id"], "token": chosen and chosen["token"], "savedToTask": False}
 
+# Counted by the server when it marks a command as sent. An unknown count (older rows) proves nothing.
+def expected_delivery_evidence(case):
+    count, result = case["deliveries"], case["result"]
+    require(count is None or count >= 0, "Delivery count")
+    status = "PENDING" if count == 0 else "SENT" if result is None else result["status"]
+    write = {"type": case["type"], "sent": count != 0, "result": result, "status": status,
+             "errorCode": (result or {}).get("errorCode"), "deliveries": count}
+    return {"judgement": judge_write(write), "approvalUsedUp": is_used_up(write)}
+
+# One card, not two: the model's own question is not shown beside the server's confirmation card.
+def expected_model_question(case):
+    require(case["tool"] == "QUESTION", "Only a model QUESTION is replaced")
+    guarantee = case["startedGuarantee"]
+    if not needs_confirmation(case["writes"], case["reconciliationRequired"], guarantee=guarantee):
+        return {"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": False}
+    unresolved = [w for w in case["writes"] if judge_write(w, guarantee) != "SETTLED"]
+    require(any(w["type"] == "CLICK" for w in unresolved), "The end of a task that only filled in fields is undecided")
+    return {"card": "SERVER_CONFIRMATION", "about": [w["commandId"] for w in unresolved], "cards": 1,
+            "taskStatus": "AWAITING_INPUT", "reconciliationRequired": True}
+
+# A rejection of an old token must not erase a token registered since.
+def expected_token_invalidation(case):
+    same = case["currentToken"] is not None and case["currentToken"] == case["sentToken"]
+    return {"clearToken": case["unregistered"] and same}
+
+# The briefing text comes from A's own method. The agent loop is not called, so no request text is needed.
+def expected_briefing_write(case):
+    written = case["written"]
+    require(written is None or written.strip(), "Blank briefing text is undecided")
+    return {"taskStatus": "COMPLETED", "message": written is not None, "loopCalled": False, "originalRequest": None}
+
+# Answering a briefing starts a new task on the phone that answered. The briefing itself stays ended.
+def expected_briefing_reply(case):
+    require(case["briefingTaskStatus"] == "COMPLETED", "A briefing is already ended")
+    return {"newTask": True, "deviceId": case["replyDeviceId"], "briefingTaskStatus": "COMPLETED", "writeNeedsApproval": True}
+
 RECEIPT_BODY_KEYS = {
     "CREATE_TASK": {"taskId", "status"}, "ANSWER_TASK": {"taskId", "status"}, "DECIDE_APPROVAL": {"taskId", "status"},
     "CANCEL_TASK": {"taskId", "status", "reconciliationRequired"},
@@ -394,6 +430,7 @@ def expected_send(case, request):
 # Replays events in order, so rules that depend on earlier commands are checked together. "t" is seconds.
 def run_sequence(case, types):
     guarantee, commands = case["startedGuarantee"], {}
+    counted = True  # every sequence counts its own CLAIM events
     task = {"status": "EXECUTING", "flag": False, "waitUntil": None, "allowed": True, "allowedAt": -1, "otherTaskAt": None, "cancel": None, "recorded": {}}
 
     def writes():
@@ -446,6 +483,8 @@ def run_sequence(case, types):
             return {"delivered": None}
         command = waiting[0]
         command.update(status="SENT", sent=True, sentAt=t if command["sentAt"] is None else command["sentAt"])
+        if counted:
+            command["deliveries"] = command.get("deliveries", 0) + 1
         return {"delivered": command["id"]}
 
     def result(e, t):
@@ -503,6 +542,11 @@ def run_sequence(case, types):
 
     def ask(e, t):
         task.update(status="AWAITING_INPUT", waitUntil=t + DAY)
+        if e.get("by") == "MODEL":
+            asked = [{**w, "commandId": w["id"]} for w in writes()]
+            card = expected_model_question({"tool": "QUESTION", "writes": asked, "reconciliationRequired": task["flag"], "startedGuarantee": guarantee})
+            task["flag"] = card["reconciliationRequired"]
+            return {"card": card["card"], "about": card["about"]}
 
     def reply(e, t):
         if task["status"] != "AWAITING_INPUT" or t >= task["waitUntil"]:
@@ -568,6 +612,11 @@ def validate_sprint2(data):
         "dailySendLimit": expected_send_limit,
         "sendReservations": run_reservations,
         "pushTargets": expected_push_target,
+        "deliveryEvidence": expected_delivery_evidence,
+        "modelQuestions": expected_model_question,
+        "tokenInvalidations": expected_token_invalidation,
+        "briefingWrites": expected_briefing_write,
+        "briefingReplies": expected_briefing_reply,
         "notificationSends": lambda c: expected_send(c, cases["notificationRequests"][c["request"]]),
     }
     names = [c["case"] for c in data["negativeCases"]]
@@ -733,6 +782,28 @@ def check_rejects_corrupt_examples(data):
         ("resend when unknown", lambda x: find_case(x, "NO_RETRY_WHEN_UNKNOWN")["expected"].update(send=True)),
         ("briefing without limit", lambda x: x["sprint2"]["notificationRequests"]["BRIEF"].update(notAfter=None)),
         ("push data leak", lambda x: x["sprint2"]["pushData"]["valid"].update(title="백엔드 모임 신청")),
+        ("redelivered failure counts as proof", lambda x: find_case(x, "REDELIVERED_FAILURE_IS_NOT_EVIDENCE")["expected"].update(judgement="SETTLED")),
+        ("unknown count keeps approval", lambda x: find_case(x, "UNKNOWN_COUNT_IS_NOT_EVIDENCE")["expected"].update(approvalUsedUp=False)),
+        ("first failure wastes approval", lambda x: find_case(x, "FIRST_DELIVERY_FAILURE_IS_EVIDENCE")["expected"].update(approvalUsedUp=True)),
+        ("count rule without the evidence", lambda x: find_case(x, "FIRST_DELIVERY_FAILURE_IS_EVIDENCE")["expected"].update(judgement="UNPROVEN")),
+        ("write after redelivered failure", lambda x: find_case(x, "REDELIVERED_FAILURE_NEEDS_NEW_APPROVAL_BY_COUNT")["events"][-1].pop("expect")),
+        ("redelivered late failure clears flag", lambda x: find_case(x, "REDELIVERED_LATE_FAILURE_KEEPS_FLAG_BY_COUNT")["expected"].update(reconciliationRequired=False)),
+        ("first late failure keeps flag", lambda x: find_case(x, "FIRST_DELIVERY_LATE_FAILURE_CLEARS_FLAG_BY_COUNT")["expected"].update(reconciliationRequired=True)),
+        ("model card beside server card", lambda x: find_case(x, "MODEL_QUESTION_WITH_UNKNOWN_SUBMIT")["expected"].update(cards=2)),
+        ("model question stays a model card", lambda x: find_case(x, "MODEL_QUESTION_WITH_UNKNOWN_SUBMIT")["expected"].update(card="MODEL_QUESTION", about=[])),
+        ("server card without unknown write", lambda x: find_case(x, "MODEL_QUESTION_WITHOUT_UNKNOWN_WRITE")["expected"].update(card="SERVER_CONFIRMATION")),
+        ("model question about filled fields only", lambda x: find_case(x, "MODEL_QUESTION_WITH_UNKNOWN_SUBMIT")["writes"][0].update(type="INPUT", result=None)),
+        ("same confirmation asked twice", lambda x: find_case(x, "MODEL_QUESTION_BECOMES_THE_SERVER_CARD")["events"][-1]["expect"].update(status="AWAITING_INPUT", reconciliationRequired=True)),
+        ("model question after proven failure is replaced", lambda x: find_case(x, "MODEL_QUESTION_AFTER_FIRST_DELIVERY_FAILURE")["expected"].update(card="SERVER_CONFIRMATION", about=[505])),
+        ("stale rejection clears new token", lambda x: find_case(x, "UNREGISTERED_AFTER_TOKEN_REPLACED")["expected"].update(clearToken=True)),
+        ("any rejection clears token", lambda x: find_case(x, "OTHER_REJECTION_KEEPS_TOKEN")["expected"].update(clearToken=True)),
+        ("briefing calls the loop", lambda x: find_case(x, "BRIEFING_TEXT_IS_SAVED_WITHOUT_LOOP")["expected"].update(loopCalled=True)),
+        ("blank briefing text", lambda x: find_case(x, "BRIEFING_TEXT_IS_SAVED_WITHOUT_LOOP").update(written=" ")),
+        ("empty briefing leaves a message", lambda x: find_case(x, "EMPTY_WRITE_MEANS_NOTHING_TO_TELL")["expected"].update(message=True)),
+        ("reply continues the briefing task", lambda x: find_case(x, "REPLY_TO_BRIEFING_STARTS_NEW_TASK")["expected"].update(newTask=False)),
+        ("reply uses the push device", lambda x: find_case(x, "REPLY_FROM_ANOTHER_PHONE")["expected"].update(deviceId=7)),
+        ("reply writes without approval", lambda x: find_case(x, "REPLY_TO_BRIEFING_STARTS_NEW_TASK")["expected"].update(writeNeedsApproval=False)),
+        ("tokenless device is picked", lambda x: find_case(x, "NEWER_DEVICE_WITHOUT_TOKEN_IS_SKIPPED")["expected"].update(deviceId=8)),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:
