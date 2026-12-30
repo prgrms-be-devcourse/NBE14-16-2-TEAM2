@@ -27,7 +27,7 @@ cp .env.example .env
 
 PC의 와이파이 IP는 macOS에서 `ipconfig getifaddr en0`, Windows에서 `ipconfig`로 확인합니다. 실제 폰에서 `localhost`는 PC가 아니라 폰 자신을 가리킵니다.
 
-앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 레포 루트 `.env`의 `PRACTICE_SITE_ORIGINS`에도 같은 주소를 경로 없이 넣습니다. 설정 탭의 **브라우저 열기**로 연 화면이 서버의 명령을 받아 신청서를 읽고 제출합니다. `api`와 `worker`가 모두 켜져 있어야 합니다.
+앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 레포 루트 `.env`의 `PRACTICE_SITE_ORIGINS`에도 같은 주소를 경로 없이 넣습니다. 채팅에서 신청서의 주소와 함께 요청하면 앱이 서버의 명령을 받아 신청서를 읽고, 승인한 뒤 제출합니다. 앱은 채팅 탭이 보이는 동안에만 명령을 받습니다. `api`와 `worker`가 모두 켜져 있어야 합니다.
 
 **3. 앱 실행하기** (`app` 폴더에서)
 
