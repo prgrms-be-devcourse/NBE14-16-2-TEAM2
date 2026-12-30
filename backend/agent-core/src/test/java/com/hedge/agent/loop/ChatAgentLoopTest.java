@@ -276,8 +276,11 @@ class ChatAgentLoopTest {
 
         past = List.of(
             new PastMessage("USER", "https://example.com/first 열어 줘", Map.of()),
-            new PastMessage("AGENT", "신청했어요.", Map.of("targetUrl", URL)));
+            new PastMessage("AGENT", "https://example.com 사이트를 열어도 될까요?", Map.of()));
+        assertThat(runFake("아까 그 페이지 열어 줘"))
+            .isEqualTo(new RunOnPhone(ActCall.open("https://example.com/first")));
 
+        past = List.of(past.getFirst(), new PastMessage("AGENT", "신청했어요.", Map.of("targetUrl", URL)));
         assertThat(runFake("아까 그 페이지 열어 줘")).isEqualTo(new RunOnPhone(ActCall.open(URL)));
         assertThat(runFake("페이지 열어 줘")).isInstanceOf(AskUser.class);
     }

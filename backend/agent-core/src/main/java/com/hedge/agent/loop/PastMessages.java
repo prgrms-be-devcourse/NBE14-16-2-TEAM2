@@ -11,7 +11,7 @@ public interface PastMessages {
 
     /**
      * @param from USER 또는 AGENT
-     * @param card 제안과 결과 카드의 제목, 주소, 값. 다른 메시지면 비어 있음
+     * @param card 제안과 결과 카드의 제목, 주소, 상태. 상태는 결과 카드에만 있음. 다른 메시지면 비어 있음
      */
     record PastMessage(String from, String content, Map<String, Object> card) {
     }

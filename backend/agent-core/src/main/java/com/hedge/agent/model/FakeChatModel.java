@@ -28,13 +28,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 // 비용이 들지 않는 가짜 모델. 도구를 받으면 읽기 → 제안 → 입력 → 제출 → 확인 순서로 고르고, 없으면 마지막 메시지를 되돌려 줌
-// 주소 없이 "아까"가 들어간 요청이면 이전 대화의 마지막 주소를 엶
+// 주소 없이 "아까"가 들어간 요청이면 이전 대화에서 사용자가 적었거나 카드에 있는 마지막 주소를 엶
 // 특정 페이지의 내용은 모르고 화면 글의 형식만 봄. 값은 요청에 "이름: 김민수"처럼 적힌 것을 쓰고, 없으면 시험용 값을 넣음
 public class FakeChatModel implements ChatModel {
 
     static final String PREFIX = "[가짜 응답] ";
 
-    private static final Pattern URL = Pattern.compile("https?://[^\\s,\"\\\\]+");
+    private static final Pattern URL = Pattern.compile("https?://[^\\s,]+");
     private static final String UNCHECKED = "선택 안 함";
 
     private final JsonMapper json = JsonMapper.builder().build();
@@ -97,10 +97,16 @@ public class FakeChatModel implements ChatModel {
         return url.find() ? ActCall.open(url.group()) : otherwise;
     }
 
-    // 이전 대화에서 가장 나중에 나온 주소
+    // 비서의 글에 있는 주소는 사이트 허용을 묻는 주소일 수 있어 쓰지 않음
     private Object openLast(String past, Object otherwise) {
-        return URL.matcher(past).results().reduce((first, second) -> second)
-            .<Object>map(url -> ActCall.open(url.group())).orElse(otherwise);
+        Object last = otherwise;
+        if (!past.isEmpty()) {
+            for (JsonNode message : json.readTree(past.substring(past.indexOf('[')))) {
+                String text = message.path("from").asString().equals("USER") ? message.path("content").asString() : "";
+                last = openOr(message.path("card").path("targetUrl").asString(text), last);
+            }
+        }
+        return last;
     }
 
     private Object propose(String request, FakeScreen screen) {
