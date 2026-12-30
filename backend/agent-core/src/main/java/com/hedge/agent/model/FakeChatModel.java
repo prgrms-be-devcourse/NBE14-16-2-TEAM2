@@ -28,12 +28,13 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 // 비용이 들지 않는 가짜 모델. 도구를 받으면 읽기 → 제안 → 입력 → 제출 → 확인 순서로 고르고, 없으면 마지막 메시지를 되돌려 줌
+// 주소 없이 "아까"가 들어간 요청이면 이전 대화의 마지막 주소를 엶
 // 특정 페이지의 내용은 모르고 화면 글의 형식만 봄. 값은 요청에 "이름: 김민수"처럼 적힌 것을 쓰고, 없으면 시험용 값을 넣음
 public class FakeChatModel implements ChatModel {
 
     static final String PREFIX = "[가짜 응답] ";
 
-    private static final Pattern URL = Pattern.compile("https?://[^\\s,]+");
+    private static final Pattern URL = Pattern.compile("https?://[^\\s,\"\\\\]+");
     private static final String UNCHECKED = "선택 안 함";
 
     private final JsonMapper json = JsonMapper.builder().build();
@@ -44,7 +45,8 @@ public class FakeChatModel implements ChatModel {
             return respond(new AssistantMessage(PREFIX + prompt.getLastUserOrToolResponseMessage().getText()));
         }
         Progress progress = readProgress(prompt.getInstructions());
-        Object next = decide(prompt.getUserMessage().getText(), progress);
+        String past = prompt.getUserMessages().size() > 1 ? prompt.getUserMessages().getFirst().getText() : "";
+        Object next = decide(prompt.getUserMessage().getText(), past, progress);
         if (next instanceof ToolCall call) {
             return respond(AssistantMessage.builder()
                 .content("")
@@ -56,7 +58,7 @@ public class FakeChatModel implements ChatModel {
     }
 
     // 도구 호출이면 ToolCall, 글로 답하면 String
-    private Object decide(String request, Progress progress) {
+    private Object decide(String request, String past, Progress progress) {
         if (progress.error != null) {
             return switch (progress.error) {
                 case ELEMENT_NOT_FOUND, SCREEN_CHANGED, VALUE_MISMATCH, NOT_APPROVED, RESULT_UNKNOWN,
@@ -81,7 +83,8 @@ public class FakeChatModel implements ChatModel {
             }
         }
         if (progress.screen == null) {
-            return openOr(request, AskCall.question("어느 페이지에서 할까요? 주소를 알려 주세요.", List.of()));
+            AskCall question = AskCall.question("어느 페이지에서 할까요? 주소를 알려 주세요.", List.of());
+            return openOr(request, request.contains("아까") ? openLast(past, question) : question);
         }
         if (progress.submitted) {
             return progress.last instanceof ReadCall ? report(progress) : new ReadCall(null);
@@ -92,6 +95,12 @@ public class FakeChatModel implements ChatModel {
     private Object openOr(String text, Object otherwise) {
         Matcher url = URL.matcher(text);
         return url.find() ? ActCall.open(url.group()) : otherwise;
+    }
+
+    // 이전 대화에서 가장 나중에 나온 주소
+    private Object openLast(String past, Object otherwise) {
+        return URL.matcher(past).results().reduce((first, second) -> second)
+            .<Object>map(url -> ActCall.open(url.group())).orElse(otherwise);
     }
 
     private Object propose(String request, FakeScreen screen) {
