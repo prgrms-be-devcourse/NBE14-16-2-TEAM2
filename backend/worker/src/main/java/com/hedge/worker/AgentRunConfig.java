@@ -35,7 +35,7 @@ public class AgentRunConfig {
             .execute((instance, context) -> agentRunner.run(TaskRun.parse(instance.getId())));
     }
 
-    // A가 루프를 Bean으로 등록하면(HEDGEV2-16) 자동으로 그쪽을 사용. 모델은 ChatModelConfig의 설정을 따름
+    // 다른 AgentLoop 빈이 있으면 그쪽을 사용. 테스트에서 루프를 바꿀 때 씀. 모델은 ChatModelConfig의 설정을 따름
     // 공개 페이지 읽기(PageReader)는 C가 구현하기 전까지 실패로 알림. 폰으로 읽는 것은 상관없음
     @Bean
     @Fallback
