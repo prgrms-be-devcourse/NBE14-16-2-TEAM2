@@ -15,6 +15,7 @@ import com.hedge.agent.tool.AskCall.Field;
 import com.hedge.agent.tool.AskCall.Status;
 import com.hedge.agent.tool.Page;
 import com.hedge.agent.tool.ReadCall;
+import com.hedge.agent.tool.SearchResults;
 import com.hedge.agent.tool.ToolCall;
 import com.hedge.agent.tool.ToolErrorCode;
 import com.hedge.agent.tool.ToolResult;
@@ -56,6 +57,8 @@ class ChatAgentLoopTest {
     private static final Page COMPLETED = page("신청이 완료되었습니다\n이름 김민수");
 
     private final List<ToolStep> history = new ArrayList<>();
+    private final List<String> searched = new ArrayList<>();
+    private ToolResult searchResult = ToolResult.failure(ToolErrorCode.SEARCH_UNAVAILABLE, null);
     private int modelCalls;
 
     private final ModelCallCounter counter = (taskId, limit) -> {
@@ -237,6 +240,34 @@ class ChatAgentLoopTest {
         assertThat(run(new ScriptedModel(text(" ")))).isEqualTo(new Stopped(Reason.MODEL_ERROR));
     }
 
+    @Test
+    @DisplayName("검색 결과의 제목과 주소를 모델에 돌려주고, 모델이 고른 주소를 폰에서 엶")
+    void opensAddressFromSearchResults() {
+        searchResult = ToolResult.success(new SearchResults(List.of(
+            new SearchResults.Item("다른 모임", "https://example.com/other", "요약"),
+            new SearchResults.Item("백엔드 모임", URL, "신청 받는 중"))));
+        ScriptedModel model = new ScriptedModel(
+            tool("search", "{\"query\":\"백엔드 모임\"}"), tool("act", "{\"type\":\"OPEN\",\"url\":\"" + URL + "\"}"));
+
+        assertThat(run(model)).isEqualTo(new RunOnPhone(ActCall.open(URL)));
+        assertThat(searched).containsExactly("백엔드 모임");
+        assertThat(model.lastToolResponse(1)).contains("백엔드 모임", URL, "신청 받는 중", "https://example.com/other");
+    }
+
+    @Test
+    @DisplayName("가짜 모델도 주소가 없으면 검색해서 엶. 첫 문장만 검색어로 보내고, 결과가 없거나 실패하면 글로 알림")
+    void fakeModelSearches() {
+        String request = "백엔드 모임을 검색해서 신청해 줘. 이름: 김민수";
+        assertThat(((Answered) runFake(request)).content()).contains("SEARCH_UNAVAILABLE");
+
+        searchResult = ToolResult.success(new SearchResults(List.of()));
+        assertThat(((Answered) runFake(request)).content()).contains("찾은 페이지가 없어요");
+
+        searchResult = ToolResult.success(new SearchResults(List.of(new SearchResults.Item("모임", URL, ""))));
+        assertThat(runFake(request)).isEqualTo(new RunOnPhone(ActCall.open(URL)));
+        assertThat(searched).hasSize(3).containsOnly("백엔드 모임을 검색해서 신청해 줘");
+    }
+
     private void approvedAndFilled() {
         finish(ActCall.open(URL), FORM);
         reply(((AskUser) runFake("신청해 줘. 이름: 김민수, 참가 분야: 모바일")).call(), UserReply.Type.APPROVED, null);
@@ -253,7 +284,11 @@ class ChatAgentLoopTest {
 
     private ChatAgentLoop loop(ChatModel model) {
         return new ChatAgentLoop(model, counter,
-            url -> ToolResult.success(new Page(url, "공개 페이지", "서버에서 읽은 글", false, false)));
+            url -> ToolResult.success(new Page(url, "공개 페이지", "서버에서 읽은 글", false, false)),
+            query -> {
+                searched.add(query);
+                return searchResult;
+            });
     }
 
     private void finish(ToolCall call, Page page) {

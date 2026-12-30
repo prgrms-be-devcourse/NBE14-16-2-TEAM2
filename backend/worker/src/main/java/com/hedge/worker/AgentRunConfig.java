@@ -11,6 +11,7 @@ import com.hedge.agent.loop.ModelCallCounter;
 import com.hedge.agent.tool.PageReader;
 import com.hedge.agent.tool.ToolErrorCode;
 import com.hedge.agent.tool.ToolResult;
+import com.hedge.agent.tool.WebSearcher;
 import com.hedge.task.TaskRunService;
 import com.hedge.task.queue.QueueJobs;
 import com.hedge.task.queue.TaskRun;
@@ -40,10 +41,11 @@ public class AgentRunConfig {
     @Bean
     @Fallback
     public AgentLoop chatAgentLoop(
-        ChatModel chatModel, ModelCallCounter modelCallCounter, ObjectProvider<PageReader> pageReader
+        ChatModel chatModel, ModelCallCounter modelCallCounter, ObjectProvider<PageReader> pageReader,
+        WebSearcher webSearcher
     ) {
         return new ChatAgentLoop(chatModel, modelCallCounter, pageReader.getIfAvailable(
-            () -> url -> ToolResult.failure(ToolErrorCode.PAGE_LOAD_FAILED, null)));
+            () -> url -> ToolResult.failure(ToolErrorCode.PAGE_LOAD_FAILED, null)), webSearcher);
     }
 
     private record RetryThenGiveUp(TaskRunService taskRunService) implements FailureHandler<Void> {
