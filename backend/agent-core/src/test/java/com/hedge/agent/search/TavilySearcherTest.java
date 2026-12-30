@@ -55,19 +55,31 @@ class TavilySearcherTest {
             {"query": "독서 모임", "results": [
               {"title": "독서 모임", "url": "https://example.com/a", "content": "%s", "score": 0.9},
               {"title": "파일", "url": "ftp://example.com/b", "content": "열 수 없음"},
-              {"title": "요약 없음", "url": "http://example.com/c", "content": null}
+              {"title": "http", "url": "http://example.com/c", "content": "열 수 없음"},
+              {"title": "요약 없음", "url": "https://example.com/d", "content": null}
             ]}""".formatted(longSummary));
 
         ToolResult result = search();
 
         assertThat(result).isEqualTo(ToolResult.success(new SearchResults(List.of(
             new Item("독서 모임", "https://example.com/a", "가".repeat(TavilySearcher.MAX_SUMMARY_LENGTH)),
-            new Item("요약 없음", "http://example.com/c", "")))));
+            new Item("요약 없음", "https://example.com/d", "")))));
         assertThat(authorization).isEqualTo("Bearer test-key");
         JsonNode sent = JsonMapper.builder().build().readTree(requestBody);
         assertThat(sent.path("query").asString()).isEqualTo("독서 모임");
         assertThat(sent.path("search_depth").asString()).isEqualTo("basic");
         assertThat(sent.path("max_results").asInt()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("요약의 끝에 이모지가 걸리면 반으로 자르지 않고 통째로 뺌")
+    void doesNotSplitEmoji() {
+        String summary = "가".repeat(TavilySearcher.MAX_SUMMARY_LENGTH - 1);
+        respond(200, """
+            {"results": [{"title": "모임", "url": "https://example.com/a", "content": "%s😀"}]}""".formatted(summary));
+
+        assertThat(search()).isEqualTo(ToolResult.success(new SearchResults(List.of(
+            new Item("모임", "https://example.com/a", summary)))));
     }
 
     @Test

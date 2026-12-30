@@ -80,14 +80,21 @@ class TavilySearcher implements WebSearcher {
         List<Item> items = new ArrayList<>();
         for (JsonNode result : results) {
             String url = result.path("url").asString("");
-            if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            if (!url.startsWith("https://")) { // http 주소는 폰에서 열 수 없음(SitePolicy)
                 continue;
             }
-            String summary = result.path("content").asString("");
-            items.add(new Item(result.path("title").asString(""), url,
-                summary.length() > MAX_SUMMARY_LENGTH ? summary.substring(0, MAX_SUMMARY_LENGTH) : summary));
+            items.add(new Item(result.path("title").asString(""), url, shorten(result.path("content").asString(""))));
         }
         return items;
+    }
+
+    // 두 글자로 저장되는 이모지의 가운데를 자르지 않음
+    private static String shorten(String summary) {
+        if (summary.length() <= MAX_SUMMARY_LENGTH) {
+            return summary;
+        }
+        boolean splitsEmoji = Character.isHighSurrogate(summary.charAt(MAX_SUMMARY_LENGTH - 1));
+        return summary.substring(0, splitsEmoji ? MAX_SUMMARY_LENGTH - 1 : MAX_SUMMARY_LENGTH);
     }
 
     // 검색어와 응답에는 사용자의 글이 들어 있을 수 있어 이유만 남김

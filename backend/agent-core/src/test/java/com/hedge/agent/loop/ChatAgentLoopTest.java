@@ -27,6 +27,8 @@ import java.util.Deque;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -252,6 +254,23 @@ class ChatAgentLoopTest {
         assertThat(run(model)).isEqualTo(new RunOnPhone(ActCall.open(URL)));
         assertThat(searched).containsExactly("백엔드 모임");
         assertThat(model.lastToolResponse(1)).contains("백엔드 모임", URL, "신청 받는 중", "https://example.com/other");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "hong@example.com 모임", "010-1234-5678 모임", "01012345678", "900101-1234567", "1234 5678 1234 5678 결제"
+    })
+    @DisplayName("모델이 검색어에 연락처나 번호를 넣으면 보내지 않고, 빼고 다시 찾게 함")
+    void neverSendsPersonalData(String query) {
+        searchResult = ToolResult.success(new SearchResults(List.of()));
+        ScriptedModel model = new ScriptedModel(
+            tool("search", "{\"query\":\"" + query + "\"}"),
+            tool("search", "{\"query\":\"2027-01-15 종로구 배드민턴 02-120\"}"), text("찾지 못했어요"));
+
+        run(model);
+
+        assertThat(model.lastToolResponse(1)).contains("INVALID_INPUT").doesNotContain(query);
+        assertThat(searched).containsExactly("2027-01-15 종로구 배드민턴 02-120");
     }
 
     @Test
