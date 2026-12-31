@@ -1,5 +1,7 @@
 import type { ActiveTask } from '@/api/messages';
+import type { AllowedSite } from '@/api/sites';
 import type { CommandPermission } from '@/browser/check-command';
+import type { Command } from '@/browser/page-script';
 
 // 앱이 명령을 받으러 가야 하는 작업인지. 사용자의 답이나 승인을 기다리는 작업에는 명령이 없음 (공통 계약 02)
 export function mayHaveCommand({ status, reconciliationRequired }: ActiveTask): boolean {
@@ -74,4 +76,26 @@ export function toPermission(
   return isApproved
     ? { taskId, approvedPlanVersion: task.planVersion, allowedOrigins }
     : { taskId: null, approvedPlanVersion: null, allowedOrigins };
+}
+
+type PermissionSource = {
+  getActiveTasks: () => Promise<ActiveTask[]>;
+  getAllowedSites: () => Promise<AllowedSite[]>;
+};
+
+// 명령을 실행하기 직전에 서버에서 조회. 그사이 작업을 취소하거나 사이트 허용을 해제했을 수 있으므로 저장해 두지 않음
+// 하나라도 조회하지 못하면 Error 발생. 허용하지 않은 것으로 답하면 명령이 실패로 끝나 다시 시도할 수 없음
+export async function fetchPermission(
+  command: Command,
+  { getActiveTasks, getAllowedSites }: PermissionSource,
+): Promise<CommandPermission> {
+  const [activeTasks, sites] = await Promise.all([
+    command.isWrite ? getActiveTasks() : [], // 읽기는 승인이 필요 없음
+    getAllowedSites(),
+  ]);
+  return toPermission(
+    command.taskId,
+    activeTasks,
+    sites.map((site) => site.siteOrigin),
+  );
 }
