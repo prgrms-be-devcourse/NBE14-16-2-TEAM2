@@ -125,6 +125,12 @@ def needs_confirmation(writes, flagged, ended=False, guarantee=True):
     unresolved = "UNRESOLVED" in found or (flagged and "UNPROVEN" in found)
     return flagged and unresolved if ended else unresolved
 
+# D01 (A proposed, D agreed on 12/31): only filled-in fields are unknown and no submit can have run.
+# A submit that is unknown, unproven or confirmed keeps the task out of this rule.
+def only_fields_unknown(writes, guarantee=True):
+    unknown = [w for w in writes if judge_write(w, guarantee) != "SETTLED"]
+    return bool(unknown) and all(w["type"] == "INPUT" for w in unknown) and not any(w["type"] == "CLICK" and w.get("confirmed") for w in writes)
+
 def expired_code(command):
     if command["isWrite"] and judge_write(command) == "UNRESOLVED":
         return "RESULT_UNKNOWN"
@@ -294,9 +300,22 @@ def expected_user_confirmation(case):
     if at(case["now"]) >= at(case["expiresAt"]):
         return answer(409, "INVALID_STATE")
     require((case["optionId"] is None) != (case["text"] is None), "Option or text, not both")
+    kind = case.get("card", "SERVER_CONFIRMATION")  # Saved with the card by the server. A case without it is the server's card
+    require(kind in {"SERVER_CONFIRMATION", "MODEL_QUESTION"}, "Card kind is the server's own record")
+    if kind == "MODEL_QUESTION":  # Back to the loop. No write is judged or recorded, and the flag stays as it is
+        require(not needs_confirmation(case["writes"], case["reconciliationRequired"], guarantee=case["startedGuarantee"]), "A model card waits only when no write needs confirmation")
+        return answer(202, status="PLANNING")
     status, recorded = judge_answer(case["optionId"], [str(n) for n in case["cardCommandIds"]], case["writes"], case["recorded"], case["startedGuarantee"])
     next_card = status == "AWAITING_INPUT" and recorded != case["recorded"]
     return answer(202, status=status, flag=status == "AWAITING_INPUT", recorded=recorded, card=None if next_card else case["pendingMessageId"])
+
+# D's proposal (12/31): the app cannot tell the server's card from a question and lets the user type on both.
+# Typed text on the server's card is never read as an option. The card, its limit, the flag and the records stay, and a notice asks for a button.
+def expected_typed_answer(case):
+    answer = expected_user_confirmation(case)
+    server_card = case.get("card", "SERVER_CONFIRMATION") == "SERVER_CONFIRMATION"
+    notice = answer["httpStatus"] == 202 and answer["sameCard"] and server_card and case["text"] is not None
+    return {**answer, "notice": "TEXT" if notice else None, "expiresAt": case["expiresAt"]}
 
 def confirmation_over(sent_times, now, day):
     return now >= min(sent_times) + day
@@ -370,6 +389,7 @@ def expected_push_target(case):
 def expected_delivery_evidence(case):
     count, result = case["deliveries"], case["result"]
     require(count is None or count >= 0, "Delivery count")
+    require(count != 0 or result is None, "A command that was never delivered has no result")  # null is an unknown count, not zero
     status = "PENDING" if count == 0 else "SENT" if result is None else result["status"]
     write = {"type": case["type"], "sent": count != 0, "result": result, "status": status,
              "errorCode": (result or {}).get("errorCode"), "deliveries": count}
@@ -382,6 +402,8 @@ def expected_model_question(case):
     if not needs_confirmation(case["writes"], case["reconciliationRequired"], guarantee=guarantee):
         return {"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": False}
     unresolved = [w for w in case["writes"] if judge_write(w, guarantee) != "SETTLED"]
+    if only_fields_unknown(case["writes"], guarantee):  # No card and no loop. The server ends the task and says the fields may have changed
+        return {"card": None, "about": [], "cards": 0, "taskStatus": "FAILED", "reconciliationRequired": False, "notice": "TEXT"}
     require(any(w["type"] == "CLICK" for w in unresolved), "The end of a task that only filled in fields is undecided")
     return {"card": "SERVER_CONFIRMATION", "about": [w["commandId"] for w in unresolved], "cards": 1,
             "taskStatus": "AWAITING_INPUT", "reconciliationRequired": True}
@@ -449,6 +471,11 @@ def run_sequence(case, types):
             if c["status"] == "PENDING":
                 c["status"] = "CANCELED"
 
+    def end_fields_only():  # D01. The flag is cleared because nothing was submitted (B's proposal)
+        end("FAILED")
+        task.update(flag=False, card=None)
+        return {"card": None, "about": [], "notice": "TEXT"}
+
     def issue(e, t):
         type, is_write = types[e["id"]]
         if is_write:
@@ -482,6 +509,8 @@ def run_sequence(case, types):
         if not waiting:
             return {"delivered": None}
         command = waiting[0]
+        if e.get("rolledBack"):  # The delivery record and its count are saved together, so a rollback keeps neither
+            return {"delivered": None}
         command.update(status="SENT", sent=True, sentAt=t if command["sentAt"] is None else command["sentAt"])
         if counted:
             command["deliveries"] = command.get("deliveries", 0) + 1
@@ -501,8 +530,11 @@ def run_sequence(case, types):
             unresolved[0]["confirmed"] = True
             if task["status"] not in TERMINAL:
                 task.update(status="COMPLETED", flag=False)
+        elif verdict == "UNKNOWN" and task["status"] not in TERMINAL and only_fields_unknown(writes(), guarantee):
+            end_fields_only()  # The server would ask here. About fields only it does not
         elif verdict == "UNKNOWN" and unresolved and task["status"] not in TERMINAL:
             task.update(status="AWAITING_INPUT", flag=True, waitUntil=t + DAY)
+            task["card"] = "SERVER_CONFIRMATION"
         if task["status"] in TERMINAL:
             judge(ended=True)
         elif not late and e["errorCode"] == "RESULT_UNKNOWN":
@@ -541,16 +573,26 @@ def run_sequence(case, types):
         return {"status": task["status"], "reconciliationRequired": task["flag"]}
 
     def ask(e, t):
+        if e.get("by") != "MODEL" and needs_confirmation(writes(), task["flag"], guarantee=guarantee) and only_fields_unknown(writes(), guarantee):
+            return end_fields_only()
         task.update(status="AWAITING_INPUT", waitUntil=t + DAY)
+        task["card"] = "SERVER_CONFIRMATION"  # Unless the model's own question is shown as it is
         if e.get("by") == "MODEL":
             asked = [{**w, "commandId": w["id"]} for w in writes()]
             card = expected_model_question({"tool": "QUESTION", "writes": asked, "reconciliationRequired": task["flag"], "startedGuarantee": guarantee})
+            if card["card"] is None:
+                return end_fields_only()
             task["flag"] = card["reconciliationRequired"]
+            task["card"] = card["card"]
             return {"card": card["card"], "about": card["about"]}
 
     def reply(e, t):
         if task["status"] != "AWAITING_INPUT" or t >= task["waitUntil"]:
             return {"httpStatus": 409, "code": "INVALID_STATE"}
+        if task["card"] == "MODEL_QUESTION":  # The kind saved with the card decides, not the option. No write is judged again
+            require(not needs_confirmation(writes(), task["flag"], guarantee=guarantee), "A model card waits only when no write needs confirmation")
+            task.update(status="PLANNING", waitUntil=None)
+            return {"status": task["status"], "reconciliationRequired": task["flag"]}
         answered = [{**w, "commandId": w["id"], "planVersion": 1} for w in writes()]
         status, task["recorded"] = judge_answer(e["option"], [str(n) for n in e["about"]], answered, task["recorded"], guarantee)
         if status != "AWAITING_INPUT":
@@ -597,6 +639,7 @@ def validate_sprint2(data):
         "outcomes": expected_outcome,
         "readResults": expected_read_result,
         "userConfirmations": expected_user_confirmation,
+        "typedAnswers": expected_typed_answer,
         "activeTasks": expected_active_task,
         "sequences": lambda c: run_sequence(c, {n: (x["type"], x["isWrite"]) for n, x in commands.items()}),
         "phoneStarts": expected_phone_start,
@@ -804,6 +847,80 @@ def check_rejects_corrupt_examples(data):
         ("reply uses the push device", lambda x: find_case(x, "REPLY_FROM_ANOTHER_PHONE")["expected"].update(deviceId=7)),
         ("reply writes without approval", lambda x: find_case(x, "REPLY_TO_BRIEFING_STARTS_NEW_TASK")["expected"].update(writeNeedsApproval=False)),
         ("tokenless device is picked", lambda x: find_case(x, "NEWER_DEVICE_WITHOUT_TOKEN_IS_SKIPPED")["expected"].update(deviceId=8)),
+        ("answer to the model card keeps waiting", lambda x: find_case(x, "MODEL_QUESTION_AFTER_REDELIVERED_FAILURE_RETURNS_TO_THE_LOOP")["events"][5]["expect"].update(status="AWAITING_INPUT")),
+        ("write after the model card without approval", lambda x: find_case(x, "MODEL_QUESTION_AFTER_REDELIVERED_FAILURE_RETURNS_TO_THE_LOOP")["events"][-1].pop("expect")),
+        ("model card option confirms the write", lambda x: find_case(x, "MODEL_CARD_OPTION_IS_NOT_A_CONFIRMATION")["events"][5]["expect"].update(status="COMPLETED")),
+        ("held unproven failure keeps the model card", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_GETS_THE_SERVER_CARD")["events"][6]["expect"].update(card="MODEL_QUESTION", about=[])),
+        ("unsure answer clears the held flag", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_GETS_THE_SERVER_CARD")["events"][7]["expect"].update(reconciliationRequired=False)),
+        ("phone expiry after redelivery clears flag", lambda x: find_case(x, "PHONE_EXPIRY_AFTER_REDELIVERY_KEEPS_FLAG")["expected"].update(reconciliationRequired=False)),
+        ("phone expiry on first delivery keeps flag", lambda x: find_case(x, "PHONE_EXPIRY_ON_FIRST_DELIVERY_CLEARS_FLAG")["expected"].update(reconciliationRequired=True)),
+        ("stored expiry code keeps approval", lambda x: find_case(x, "SERVER_EXPIRY_CODE_AFTER_FILLED_FIELD_NEEDS_NEW_APPROVAL")["events"][4]["expect"].update(status="EXECUTING")),
+        ("rolled-back delivery is counted", lambda x: find_case(x, "ROLLED_BACK_WRITE_DELIVERY_IS_NOT_COUNTED")["events"][-1].update(expect={"issued": False})),
+        ("rolled-back delivery leaves a record", lambda x: find_case(x, "ROLLED_BACK_WRITE_DELIVERY_LEAVES_NO_RECORD")["events"][-1]["expect"]["expired"].update({"505": "RESULT_UNKNOWN"})),
+        ("model card answer stays waiting", lambda x: find_case(x, "MODEL_CARD_ANSWER_RETURNS_TO_THE_LOOP")["expected"].update(taskStatus="AWAITING_INPUT", loopCalled=False)),
+        ("model card answer skips the loop", lambda x: find_case(x, "MODEL_CARD_ANSWER_RETURNS_TO_THE_LOOP")["expected"].update(loopCalled=False)),
+        ("model card beside a write that needs confirmation", lambda x: find_case(x, "MODEL_CARD_ANSWER_RETURNS_TO_THE_LOOP").update(reconciliationRequired=True)),
+        ("card kind taken from the answer", lambda x: find_case(x, "MODEL_CARD_ANSWER_RETURNS_TO_THE_LOOP").update(card="APPLIED")),
+        ("model card option ends the task", lambda x: find_case(x, "MODEL_CARD_OPTION_NAMED_APPLIED_IS_NOT_A_CONFIRMATION")["expected"].update(taskStatus="COMPLETED", recorded={"505": "APPLIED"}, loopCalled=False)),
+        ("model card answered as a server card", lambda x: find_case(x, "MODEL_CARD_TEXT_APPLIED_IS_NOT_A_CONFIRMATION").pop("card")),
+        ("old model card is answered", lambda x: find_case(x, "ANSWER_TO_OLD_MODEL_CARD")["expected"].update(httpStatus=202, code=None)),
+        ("late answer to a model card", lambda x: find_case(x, "MODEL_CARD_ANSWER_AFTER_24H")["expected"].update(httpStatus=202, code=None, taskStatus="PLANNING", sameCard=False, loopCalled=True)),
+        ("server card answered as a model card", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_IS_ANSWERED_ON_THE_SERVER_CARD").update(card="MODEL_QUESTION")),
+        ("unflagged redelivered failure gets the server card", lambda x: find_case(x, "MODEL_QUESTION_AFTER_REDELIVERED_FAILURE_WITHOUT_FLAG")["expected"].update(card="SERVER_CONFIRMATION", about=[505], reconciliationRequired=True)),
+        ("phone expiry after redelivery counts as proof", lambda x: find_case(x, "REDELIVERED_PHONE_EXPIRY_IS_NOT_EVIDENCE")["expected"].update(judgement="SETTLED")),
+        ("phone expiry on first delivery is not proof", lambda x: find_case(x, "FIRST_DELIVERY_PHONE_EXPIRY_IS_EVIDENCE")["expected"].update(judgement="UNPROVEN")),
+        ("phone expiry keeps approval", lambda x: find_case(x, "FIRST_DELIVERY_PHONE_EXPIRY_IS_EVIDENCE")["expected"].update(approvalUsedUp=False)),
+        ("unknown count with phone expiry counts as proof", lambda x: find_case(x, "UNKNOWN_COUNT_PHONE_EXPIRY_IS_NOT_EVIDENCE")["expected"].update(judgement="SETTLED")),
+        ("unknown count read as never delivered", lambda x: find_case(x, "UNKNOWN_COUNT_WITHOUT_RESULT_IS_NOT_ZERO")["expected"].update(judgement="SETTLED", approvalUsedUp=False)),
+        ("result of a command never delivered", lambda x: find_case(x, "NEVER_DELIVERED_IS_NOT_SUBMITTED").update(result={"status": "FAILED", "errorCode": "COMMAND_EXPIRED"})),
+        ("redelivered field expiry counts as proof", lambda x: find_case(x, "REDELIVERED_FIELD_EXPIRY_IS_NOT_EVIDENCE")["expected"].update(judgement="SETTLED")),
+        ("unknown field gets a confirmation card", lambda x: find_case(x, "MODEL_QUESTION_WITH_ONLY_AN_UNKNOWN_FIELD").update(expected={"card": "SERVER_CONFIRMATION", "about": [503], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": True})),
+        ("unknown field keeps the model card", lambda x: find_case(x, "MODEL_QUESTION_WITH_ONLY_AN_UNKNOWN_FIELD").update(expected={"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": False})),
+        ("unknown field completes the task", lambda x: find_case(x, "MODEL_QUESTION_WITH_ONLY_AN_UNKNOWN_FIELD")["expected"].update(taskStatus="COMPLETED")),
+        ("unknown field ends without a notice", lambda x: find_case(x, "MODEL_QUESTION_WITH_ONLY_AN_UNKNOWN_FIELD")["expected"].pop("notice")),
+        ("fields-only end keeps the flag", lambda x: find_case(x, "MODEL_QUESTION_WITH_ONLY_AN_UNKNOWN_FIELD")["expected"].update(reconciliationRequired=True)),
+        ("proven submit failure still asks", lambda x: find_case(x, "MODEL_QUESTION_WITH_UNKNOWN_FIELD_AFTER_PROVEN_SUBMIT_FAILURE").update(expected={"card": "SERVER_CONFIRMATION", "about": [603], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": True})),
+        ("unknown submit ends without a card", lambda x: find_case(x, "MODEL_QUESTION_WITH_FIELD_AND_SUBMIT_UNKNOWN").update(expected={"card": None, "about": [], "cards": 0, "taskStatus": "FAILED", "reconciliationRequired": False, "notice": "TEXT"})),
+        ("unproven submit ends without a card", lambda x: find_case(x, "MODEL_QUESTION_WITH_UNKNOWN_FIELD_AFTER_REDELIVERED_SUBMIT_FAILURE").update(expected={"card": None, "about": [], "cards": 0, "taskStatus": "FAILED", "reconciliationRequired": False, "notice": "TEXT"})),
+        ("unflagged unproven field ends the task", lambda x: find_case(x, "MODEL_QUESTION_WITH_UNPROVEN_FIELD_WITHOUT_FLAG").update(expected={"card": None, "about": [], "cards": 0, "taskStatus": "FAILED", "reconciliationRequired": False, "notice": "TEXT"})),
+        ("write after the fields-only end", lambda x: find_case(x, "UNKNOWN_FIELD_ENDS_WITHOUT_A_CARD")["events"][7].pop("expect")),
+        ("read verdict asks about a field", lambda x: find_case(x, "UNKNOWN_FIELD_ENDS_WITHOUT_A_CARD")["expected"].update(taskStatus="AWAITING_INPUT", reconciliationRequired=True)),
+        ("answer after the fields-only end", lambda x: find_case(x, "UNKNOWN_FIELD_ENDS_WITHOUT_A_CARD")["events"][8].update(expect={"status": "COMPLETED", "reconciliationRequired": False})),
+        ("model question about a field waits for an answer", lambda x: find_case(x, "MODEL_QUESTION_ABOUT_AN_UNKNOWN_FIELD_ENDS_THE_TASK")["events"][3].update(expect={"card": "SERVER_CONFIRMATION", "about": [503]})),
+        ("server asks about a field after a proven submit failure", lambda x: find_case(x, "UNKNOWN_FIELD_AFTER_PROVEN_SUBMIT_FAILURE_ENDS_WITHOUT_A_CARD")["events"][6].pop("expect")),
+        ("unknown submit ends as failed", lambda x: find_case(x, "USER_CONFIRMS_AFTER_UNKNOWN_READ")["events"][6].update(expect={"httpStatus": 409, "code": "INVALID_STATE"})),
+        ("unclear answer opens a new card", lambda x: find_case(x, "USER_CHOOSES_UNSURE")["expected"].update(sameCard=False)),
+        ("unclear answer extends the wait", lambda x: find_case(x, "UNSURE_ANSWER_DOES_NOT_EXTEND_24_HOURS")["events"][-1]["expect"].update(status="AWAITING_INPUT")),
+        ("earlier plan decides the end", lambda x: find_case(x, "LATEST_PLAN_WAS_NOT_APPLIED")["expected"].update(taskStatus="COMPLETED")),
+        ("typed text is read as an option", lambda x: find_case(x, "TYPED_OPTION_NAME_IS_NOT_AN_OPTION")["expected"].update(taskStatus="COMPLETED", reconciliationRequired=False, recorded={"505": "APPLIED"}, sameCard=False, notice=None)),
+        ("typed text gets no notice", lambda x: find_case(x, "TYPED_TEXT_ON_THE_SERVER_CARD_GETS_A_NOTICE")["expected"].update(notice=None)),
+        ("typed text opens a new card", lambda x: find_case(x, "TYPED_TEXT_ON_THE_SERVER_CARD_GETS_A_NOTICE")["expected"].update(sameCard=False)),
+        ("typed text extends the wait", lambda x: find_case(x, "TYPED_TEXT_ON_THE_SERVER_CARD_GETS_A_NOTICE")["expected"].update(expiresAt="2027-01-06T09:20:00+09:00")),
+        ("typed text clears the flag", lambda x: find_case(x, "TYPED_TEXT_ON_THE_SERVER_CARD_GETS_A_NOTICE")["expected"].update(reconciliationRequired=False)),
+        ("model card answer gets the button notice", lambda x: find_case(x, "TYPED_TEXT_ON_THE_MODEL_CARD_IS_A_NORMAL_ANSWER")["expected"].update(notice="TEXT")),
+        ("option answer gets the button notice", lambda x: find_case(x, "OPTION_ON_THE_SERVER_CARD_GETS_NO_NOTICE")["expected"].update(notice="TEXT")),
+        ("write after typed text", lambda x: find_case(x, "TYPED_TEXT_KEEPS_THE_CARD_AND_ITS_24_HOURS")["events"][7].pop("expect")),
+        ("typed text restarts the 24 hours", lambda x: find_case(x, "TYPED_TEXT_KEEPS_THE_CARD_AND_ITS_24_HOURS")["events"][-1]["expect"].update(status="AWAITING_INPUT")),
+        ("briefing one second after 60 minutes", lambda x: find_case(x, "LATE_BY_60_00_01")["expected"].update(create=True, dedupKey="BRIEFING:2027-01-05")),
+        ("push one second after 60 minutes", lambda x: find_case(x, "BRIEFING_PUSH_AFTER_60_MINUTES")["expected"].update(send=True)),
+        ("push one second after 22:00", lambda x: find_case(x, "BRIEFING_AFTER_22")["expected"].update(send=True)),
+        ("field failure answer keeps waiting", lambda x: find_case(x, "MODEL_QUESTION_AFTER_REDELIVERED_FIELD_FAILURE_RETURNS_TO_THE_LOOP")["events"][5]["expect"].update(status="AWAITING_INPUT")),
+        ("unflagged redelivered field failure gets the server card", lambda x: find_case(x, "MODEL_QUESTION_AFTER_REDELIVERED_FIELD_FAILURE_RETURNS_TO_THE_LOOP")["events"][4].update(expect={"card": "SERVER_CONFIRMATION", "about": [503]})),
+        ("write after the model card about a field", lambda x: find_case(x, "MODEL_QUESTION_AFTER_REDELIVERED_FIELD_FAILURE_RETURNS_TO_THE_LOOP")["events"][-1].pop("expect")),
+        ("proven field failure ends the task", lambda x: find_case(x, "MODEL_QUESTION_AFTER_FIRST_DELIVERY_FIELD_FAILURE_RETURNS_TO_THE_LOOP")["events"][3].update(expect={"card": None, "about": [], "notice": "TEXT"})),
+        ("model card about a field answered as a server card", lambda x: find_case(x, "MODEL_CARD_ANSWER_AFTER_REDELIVERED_FIELD_FAILURE").pop("card")),
+        ("model card answer about a field records a confirmation", lambda x: find_case(x, "MODEL_CARD_ANSWER_AFTER_REDELIVERED_FIELD_FAILURE")["expected"].update(recorded={"503": "NOT_APPLIED"})),
+        ("model card answer about a field skips the loop", lambda x: find_case(x, "MODEL_CARD_ANSWER_AFTER_FIRST_DELIVERY_FIELD_FAILURE")["expected"].update(loopCalled=False)),
+        ("held unproven field gets the model card", lambda x: find_case(x, "MODEL_QUESTION_WITH_HELD_UNPROVEN_FIELD").update(expected={"card": "MODEL_QUESTION", "about": [], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": False})),
+        ("held unproven field gets a confirmation card", lambda x: find_case(x, "MODEL_QUESTION_WITH_HELD_UNPROVEN_FIELD").update(expected={"card": "SERVER_CONFIRMATION", "about": [503], "cards": 1, "taskStatus": "AWAITING_INPUT", "reconciliationRequired": True})),
+        ("held unproven field keeps the flag", lambda x: find_case(x, "MODEL_QUESTION_WITH_HELD_UNPROVEN_FIELD")["expected"].update(reconciliationRequired=True)),
+        ("held field failure waits for an answer", lambda x: find_case(x, "HELD_UNPROVEN_FIELD_FAILURE_ENDS_WITHOUT_A_CARD")["events"][6].update(expect={"card": "SERVER_CONFIRMATION", "about": [503]})),
+        ("answer after the held field end", lambda x: find_case(x, "HELD_UNPROVEN_FIELD_FAILURE_ENDS_WITHOUT_A_CARD")["events"][7].update(expect={"status": "PLANNING", "reconciliationRequired": False})),
+        ("write after the held field end", lambda x: find_case(x, "HELD_UNPROVEN_FIELD_FAILURE_ENDS_WITHOUT_A_CARD")["events"][8].pop("expect")),
+        ("held field end keeps the flag", lambda x: find_case(x, "HELD_UNPROVEN_FIELD_FAILURE_ENDS_WITHOUT_A_CARD")["expected"].update(reconciliationRequired=True)),
+        ("mixed answer returns to the loop", lambda x: find_case(x, "SERVER_CARD_ABOUT_FIELD_AND_SUBMIT_FOLLOWS_THE_SUBMIT")["expected"].update(taskStatus="PLANNING", loopCalled=True)),
+        ("mixed card answered as a model card", lambda x: find_case(x, "SERVER_CARD_ABOUT_FIELD_AND_SUBMIT_FOLLOWS_THE_SUBMIT").update(card="MODEL_QUESTION")),
+        ("field answer alone ends the task", lambda x: find_case(x, "SERVER_CARD_ABOUT_FIELD_AND_SUBMIT_FOLLOWS_THE_SUBMIT").update(cardCommandIds=[503])),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:
