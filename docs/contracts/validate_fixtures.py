@@ -622,9 +622,12 @@ def expected_site_move(case):
     if command["isWrite"]:
         # 쓰기는 지금과 같음. 누른 뒤면 반영됐는지 모름
         return {**answer, "errorCode": ("RESULT_UNKNOWN" if case["ranBeforeMove"] else "SITE_NOT_ALLOWED") if is_moved else None}
+    if case["webViewUrl"] is None or case["pageState"] != "SETTLED":
+        # 이 명령의 화면인지 확실하지 않으면 주소를 비교하지도 보내지도 않음
+        return {**answer, "errorCode": "PAGE_LOAD_FAILED"}
     if not is_moved:
-        # 페이지가 없거나, 다른 origin에서 온 답을 버려 답이 없는 것과 같음
-        is_answered = case["webViewUrl"] is not None and case["messageOrigin"] == command["siteOrigin"]
+        # 다른 origin에서 왔거나 늦게 온 답은 버리므로 답이 없는 것과 같음
+        is_answered = case["messageOrigin"] == command["siteOrigin"] and not case["isLateMessage"]
         return {**answer, "errorCode": None if is_answered else "PAGE_LOAD_FAILED"}
     answer["errorCode"] = "SITE_NOT_ALLOWED"
     if command["type"] not in {"OPEN", "CLICK"} or not case["ranBeforeMove"]:
@@ -633,7 +636,8 @@ def expected_site_move(case):
     if origin is None or not SERVER_ORIGIN.fullmatch(origin):
         return answer
     answer["storedUrl"] = origin
-    if not case["reconciliationRequired"]:
+    # 표시가 꺼져 있어도 명령 기록에 반영 여부를 모르는 쓰기가 있으면 적용하지 않음
+    if not case["reconciliationRequired"] and set(case["writes"]) <= {"CONFIRMED", "NOT_SUBMITTED"}:
         answer["serverSteps"] = {
             ("BLOCKED", None): [],
             ("ALLOWED", None): ["READ"],
@@ -652,6 +656,8 @@ def validate_site_moved(data):
     names = [c["case"] for c in candidate["cases"]]
     require(len(names) == len(set(names)), "Unique moved site case names")
     for case in candidate["cases"]:
+        require(case["pageState"] in {"SETTLED", "MOVING", "STALE"}, "Page state")
+        require(set(case["writes"]) <= {"CONFIRMED", "NOT_SUBMITTED", "UNKNOWN", "FAILED_WITHOUT_PROOF"}, "Write record")
         require(not case["command"]["createdByMove"] or (case["command"]["type"] == "READ" and not case["expected"]["serverSteps"]), "Follow-up READ is made once")
         require(case["expected"] == expected_site_move(case), f"siteMovedCandidate {case['case']}")
 
@@ -796,6 +802,10 @@ def check_rejects_corrupt_examples(data):
         ("unreadable address is stored", lambda x: find_moved(x, "MOVED_TO_UNREADABLE_ADDRESS")["expected"].update(storedUrl="http://[::1]:8080")),
         ("second move makes another read", lambda x: find_moved(x, "MOVED_AGAIN")["expected"].update(serverSteps=["READ"])),
         ("forged message is accepted", lambda x: find_moved(x, "FORGED_MESSAGE")["expected"].update(errorCode=None)),
+        ("moved site read with an unproven failed write", lambda x: find_moved(x, "MOVED_WITH_UNPROVEN_FAILED_WRITE")["expected"].update(serverSteps=["READ"])),
+        ("address sent while loading", lambda x: find_moved(x, "MOVED_BUT_STILL_LOADING")["expected"].update(errorCode="SITE_NOT_ALLOWED", sentUrl="https://m.example.com")),
+        ("address of an earlier page is sent", lambda x: find_moved(x, "ADDRESS_OF_EARLIER_PAGE")["expected"].update(errorCode="SITE_NOT_ALLOWED", sentUrl="https://m.example.com")),
+        ("late message is accepted", lambda x: find_moved(x, "LATE_MESSAGE_FROM_SAME_SITE")["expected"].update(errorCode=None)),
         ("write reports the moved site", lambda x: find_moved(x, "WRITE_ON_MOVED_PAGE")["expected"].update(sentUrl="https://m.example.com")),
         ("submission that moved is retryable", lambda x: find_moved(x, "SUBMITTED_THEN_MOVED")["expected"].update(errorCode="SITE_NOT_ALLOWED")),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
