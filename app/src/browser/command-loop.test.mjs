@@ -15,6 +15,7 @@ function setUp(overrides = {}) {
     getActiveTasks: () => [{ status: 'EXECUTING' }],
     mayHaveCommand: () => true,
     isStopped: () => false,
+    isCommandStopped: () => false,
     claim: async (deviceId) => {
       log.push(`claim ${deviceId}`);
       return commands.shift() ?? null;
@@ -141,7 +142,7 @@ test('멈춘 작업만 있으면 명령을 가져오지 않고, 다른 작업이
 test('명령을 가져오는 동안 멈추면 실행하지 않고 결과도 보내지 않음', async () => {
   let isStopped = false;
   const { tick, log } = setUp({
-    isStopped: () => isStopped,
+    isCommandStopped: () => isStopped,
     claim: async () => {
       isStopped = true;
       return { commandId: 10, taskId: 1, type: 'CLICK' };

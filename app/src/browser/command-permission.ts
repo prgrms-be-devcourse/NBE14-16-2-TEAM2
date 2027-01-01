@@ -20,13 +20,24 @@ export type Work = {
 // 지금 하는 일. 명령이 있을 작업이 없으면 null
 // 반영됐는지 모르는 작업은 확인될 때까지 목록에 남으므로, 진행 중인 작업과 사용자를 기다리는 작업보다 뒤에 고름
 // 진행 중인 작업이 여럿이면 지금 페이지를 연 작업(openTaskId)을 고름
-export function toWork(activeTasks: ActiveTask[], openTaskId: number | null = null): Work | null {
-  const candidates = activeTasks.filter(mayHaveCommand);
+// 사용자가 멈춘 작업은 다른 일이 없을 때만 고름. 먼저 고르면 진행 중인 작업의 [멈춤]이 가려짐
+// 앱이 응답하지 않아 멈춘 작업은 findHeldTasks로 따로 보여 주므로 고르지 않음
+export function toWork(
+  activeTasks: ActiveTask[],
+  openTaskId: number | null = null,
+  isStopped: (taskId: number) => boolean = () => false,
+): Work | null {
+  const candidates = activeTasks.filter(
+    (candidate) => mayHaveCommand(candidate) && candidate.status !== 'AWAITING_APP',
+  );
   if (candidates.length === 0) {
     return null;
   }
   const running = candidates.filter(
-    (candidate) => !isWaitingForUser(candidate) && !candidate.reconciliationRequired,
+    (candidate) =>
+      !isWaitingForUser(candidate) &&
+      !candidate.reconciliationRequired &&
+      !isStopped(candidate.taskId),
   );
   const task =
     running.find((candidate) => candidate.taskId === openTaskId) ??
@@ -37,9 +48,22 @@ export function toWork(activeTasks: ActiveTask[], openTaskId: number | null = nu
     key: `${task.taskId}:${task.planVersion}:${toStep(task)}`,
     taskId: task.taskId,
     isWaitingForUser: isWaitingForUser(task),
-    isChecking: task.reconciliationRequired && !isWaitingForUser(task) && task.status !== 'AWAITING_APP',
+    isChecking: task.reconciliationRequired && !isWaitingForUser(task),
     canStop: isRunning(task),
   };
+}
+
+// 지금 하는 일(work)과 따로 보여 줄 멈춘 작업. 앱이 응답하지 않아 멈췄거나, 사용자가 멈췄는데 서버에서는 진행 중인 작업
+export function findHeldTasks(
+  activeTasks: ActiveTask[],
+  work: Work | null,
+  isStopped: (taskId: number) => boolean,
+): ActiveTask[] {
+  return activeTasks.filter(
+    (task) =>
+      task.status === 'AWAITING_APP' ||
+      (isRunning(task) && isStopped(task.taskId) && task.taskId !== work?.taskId),
+  );
 }
 
 // 같은 작업이어도 제안을 만들 때(read), 승인한 뒤 실행할 때(write), 사용자를 기다릴 때(wait)는 다른 일로 봄
@@ -88,21 +112,21 @@ export function toPermission(
 type PermissionSource = {
   getActiveTasks: () => Promise<ActiveTask[]>;
   getAllowedSites: () => Promise<AllowedSite[]>;
-  isStopped: (taskId: number) => boolean; // 사용자가 멈춘 작업인지
+  isCommandStopped: (command: Command) => boolean; // 사용자가 멈춰서 실행하지 않을 명령인지
 };
 
 // 명령을 실행하기 직전에 서버에서 조회. 그사이 작업을 취소하거나 사이트 허용을 해제했을 수 있으므로 저장해 두지 않음
 // 하나라도 조회하지 못하면 Error 발생. 허용하지 않은 것으로 답하면 명령이 실패로 끝나 다시 시도할 수 없음
 export async function fetchPermission(
   command: Command,
-  { getActiveTasks, getAllowedSites, isStopped }: PermissionSource,
+  { getActiveTasks, getAllowedSites, isCommandStopped }: PermissionSource,
 ): Promise<CommandPermission> {
   const [activeTasks, sites] = await Promise.all([
     command.isWrite ? getActiveTasks() : [], // 읽기는 승인이 필요 없음
     getAllowedSites(),
   ]);
   // 페이지를 기다리거나 조회하는 동안 [멈춤]을 눌렀을 수 있음. 아직 시작하지 않았으므로 결과를 보내지 않음
-  if (isStopped(command.taskId)) {
+  if (isCommandStopped(command)) {
     throw new Error('사용자가 멈춘 작업이에요.');
   }
   return toPermission(

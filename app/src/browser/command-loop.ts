@@ -9,6 +9,7 @@ export type CommandLoopDeps = {
   getActiveTasks: () => ActiveTask[]; // 채팅이 마지막으로 조회한 작업
   mayHaveCommand: (task: ActiveTask) => boolean;
   isStopped: (taskId: number) => boolean; // 사용자가 멈춘 작업인지
+  isCommandStopped: (command: Command) => boolean; // 사용자가 멈춰서 실행하지 않을 명령인지
   claim: (deviceId: number) => Promise<Command | null>;
   execute: (command: Command) => Promise<ExecutionResult>;
   send: (deviceId: number, commandId: number, result: ExecutionResult) => Promise<void>;
@@ -61,7 +62,7 @@ export function createCommandLoop(deps: CommandLoopDeps) {
 
     const command = deps.isActive() ? await deps.claim(deviceId) : null;
     // 기다리는 동안 화면이 닫혔거나 사용자가 멈췄으면 실행하지 않음. 취소하지 않은 작업이면 서버가 같은 명령을 다시 줌
-    if (!command || !deps.isActive() || deps.isStopped(command.taskId)) {
+    if (!command || !deps.isActive() || deps.isCommandStopped(command)) {
       deps.onStatus('다음 할 일을 기다리는 중이에요.');
       return;
     }

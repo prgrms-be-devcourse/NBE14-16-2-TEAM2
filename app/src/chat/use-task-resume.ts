@@ -6,14 +6,15 @@ import { ApiError } from '@/api/client';
 import type { Conversation } from '@/api/messages';
 import { resumeTask } from '@/api/tasks';
 import { createTaskResumer, type ResumeState } from '@/chat/task-resumer';
+import type { TaskStops } from '@/chat/task-stops';
 import { getDeviceId } from '@/device/device-store';
 
 // 멈춘 작업 이어서 하기. 언제 저절로 요청하는지는 task-resumer에 있음
-// refresh와 isStopped는 바뀌지 않는 함수여야 함
+// refresh와 stops는 바뀌지 않는 값이어야 함
 export function useTaskResume(
   conversation: Conversation | null,
   refresh: (onFresh?: () => void) => void,
-  isStopped: (taskId: number, activeTasks: Conversation['activeTasks']) => boolean,
+  stops: TaskStops,
 ) {
   const [resumeStates, setResumeStates] = useState<ReadonlyMap<number, ResumeState>>(new Map());
   const [resumer] = useState(() =>
@@ -43,9 +44,9 @@ export function useTaskResume(
   useEffect(() => {
     if (conversation !== null) {
       const { activeTasks } = conversation;
-      resumer.requestStalled(activeTasks, (taskId) => isStopped(taskId, activeTasks));
+      resumer.requestStalled(activeTasks, (taskId) => stops.isStopped(taskId, activeTasks));
     }
-  }, [conversation, isStopped, resumer]);
+  }, [conversation, resumer, stops]);
 
   return { resumeStates, resume: resumer.request };
 }

@@ -11,6 +11,7 @@ import { createCommandLoop } from '@/browser/command-loop';
 import { fetchPermission, mayHaveCommand } from '@/browser/command-permission';
 import { clearSavedResult, findSavedResult, removeOldRecords } from '@/browser/command-store';
 import type { Command } from '@/browser/page-script';
+import type { TaskStops } from '@/chat/task-stops';
 import { getDeviceId } from '@/device/device-store';
 
 const TICK_MS = 1_000;
@@ -21,12 +22,12 @@ type Execute = (
 ) => Promise<ExecutionResult>;
 
 // 채팅 탭이 보이고 앱이 앞에 있는 동안 서버의 명령을 하나씩 실행. 지금 하는 일을 돌려줌
-// closePage, executeCommand, isTaskStopped는 바뀌지 않는 함수여야 함. 바뀌면 처음부터 다시 시작함
+// closePage, executeCommand, stops는 바뀌지 않는 값이어야 함. 바뀌면 처음부터 다시 시작함
 export function useCommandLoop(
   executeCommand: Execute,
   activeTasks: ActiveTask[],
   closePage: () => void,
-  isTaskStopped: (taskId: number, activeTasks: ActiveTask[]) => boolean,
+  stops: TaskStops,
 ): string {
   const [status, setStatus] = useState('서버에 연결하는 중이에요.');
 
@@ -54,18 +55,20 @@ export function useCommandLoop(
       }
     };
 
-    const isStopped = (taskId: number) => isTaskStopped(taskId, activeTasksRef.current);
+    const isCommandStopped = (command: Command) =>
+      stops.isCommandStopped(command, activeTasksRef.current);
 
     removeOldRecords();
     const tick = createCommandLoop({
       getDeviceId,
       getActiveTasks: () => activeTasksRef.current,
       mayHaveCommand,
-      isStopped,
+      isStopped: (taskId) => stops.isStopped(taskId, activeTasksRef.current),
+      isCommandStopped,
       claim: claimCommand,
       execute: (command) =>
         executeCommand(command, () =>
-          fetchPermission(command, { getActiveTasks, getAllowedSites, isStopped }),
+          fetchPermission(command, { getActiveTasks, getAllowedSites, isCommandStopped }),
         ),
       send: sendCommandResult,
       findUnsent: findSavedResult,
@@ -92,7 +95,7 @@ export function useCommandLoop(
     return () => {
       isOpen = false;
     };
-  }, [closePage, executeCommand, isTaskStopped]);
+  }, [closePage, executeCommand, stops]);
 
   return status;
 }

@@ -10,8 +10,14 @@ import {
   View,
 } from 'react-native';
 
-import type { Conversation } from '@/api/messages';
-import { isBrowserFirst, toWork, type ViewChoice, type Work } from '@/browser/command-permission';
+import type { ActiveTask, Conversation } from '@/api/messages';
+import {
+  findHeldTasks,
+  isBrowserFirst,
+  toWork,
+  type ViewChoice,
+  type Work,
+} from '@/browser/command-permission';
 import { findHandoffUrl, findLeftUrl, isPageOf } from '@/browser/open-page';
 import { useCommandLoop } from '@/browser/use-command-loop';
 import { usePageCommands } from '@/browser/use-page-commands';
@@ -19,6 +25,7 @@ import { canAnswer, findWaitingCard } from '@/chat/can-answer';
 import { canDecide } from '@/chat/can-decide';
 import type { Message } from '@/chat/messages';
 import { toAnswerKey, toPlanKey } from '@/chat/plan-locks';
+import type { StopStates } from '@/chat/task-stops';
 import { useChat } from '@/chat/use-chat';
 import { useChatActions } from '@/chat/use-chat-actions';
 import { useTaskResume } from '@/chat/use-task-resume';
@@ -43,22 +50,21 @@ export default function ChatScreen() {
     answer,
     stop,
     stopStates,
-    isStopped,
-    releaseStop,
+    stops,
   } = useChatActions(conversation, refresh);
-  const { resumeStates, resume } = useTaskResume(conversation, refresh, isStopped);
+  const { resumeStates, resume } = useTaskResume(conversation, refresh, stops);
   const messages = conversation?.messages ?? [];
   const activeTasks = conversation?.activeTasks ?? [];
 
   const commands = usePageCommands();
-  const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage, isStopped);
+  const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage, stops);
 
   // 일이 시작되면 저절로 브라우저를 보여 주고, 사용자가 화면을 바꾸면 그 일이 끝날 때까지 그대로 둠
   const { pages } = commands;
   const openTaskId = pages.current?.taskId ?? null;
   const { work, handoffOrigin } = useMemo(
-    () => toView(conversation, lockedCards, openTaskId),
-    [conversation, lockedCards, openTaskId],
+    () => toView(conversation, lockedCards, openTaskId, stopStates),
+    [conversation, lockedCards, openTaskId, stopStates],
   );
   const isHandoff = handoffOrigin !== null;
   const workKey = work?.key ?? null;
@@ -75,24 +81,32 @@ export default function ChatScreen() {
   const isPageTaken = work !== null && findLeftUrl(pages, work.taskId) !== null;
 
   // 앱이 응답하지 않아 멈춘 작업. 앱을 열 때 저절로 이어서 하고, 그래도 멈춰 있으면 버튼을 누름
-  const stalledTask = activeTasks.find((task) => task.status === 'AWAITING_APP') ?? null;
-  const resumeState = stalledTask === null ? undefined : resumeStates.get(stalledTask.taskId);
+  // 사용자가 멈췄는데 다른 작업에 가려진 작업도 함께 보여 줌. 하나씩 이어서 하거나 멈출 수 있음
+  const heldTasks = findHeldTasks(activeTasks, work, (taskId) => stopStates.has(taskId));
 
-  const isStalledStopping =
-    stalledTask !== null && stopStates.get(stalledTask.taskId) === 'stopping';
-
-  function toStalledNotice() {
-    if (isStalledStopping) {
-      return STOP_NOTICE.stopping;
+  function toHeldNotice({ taskId, status: taskStatus }: ActiveTask) {
+    const stopState = stopStates.get(taskId);
+    const resumeState = resumeStates.get(taskId);
+    if (stopState === 'stopping' || (stopState === 'failed' && taskStatus !== 'AWAITING_APP')) {
+      return STOP_NOTICE[stopState];
     }
     if (resumeState === undefined) {
-      return '앱이 응답하지 않아 멈춘 작업이 있어요.';
+      return stopState === 'failed' ? STOP_NOTICE.failed : '앱이 응답하지 않아 멈춘 작업이 있어요.';
     }
     return resumeState.error ?? '멈춘 작업을 이어서 하는 중이에요.';
   }
 
+  // 취소를 요청하는 중이거나 이미 이어서 하는 중이면 누를 수 없음
+  function canResume({ taskId, status: taskStatus }: ActiveTask) {
+    return (
+      taskStatus === 'AWAITING_APP' &&
+      stopStates.get(taskId) !== 'stopping' &&
+      resumeStates.get(taskId)?.error !== null
+    );
+  }
+
   function handleResume(taskId: number) {
-    releaseStop(taskId);
+    stops.release(taskId);
     resume(taskId);
   }
 
@@ -108,7 +122,7 @@ export default function ChatScreen() {
     if (isHandoff) {
       return HANDOFF_NOTICE[isBrowserShown ? 'browser' : 'chat'];
     }
-    if (isStopped(taskId, activeTasks)) {
+    if (stops.isStopped(taskId, activeTasks)) {
       return STOP_NOTICE[stopStates.get(taskId) ?? 'stopping'];
     }
     return isChecking ? '사이트에 반영됐는지 확인하는 중이에요.' : status;
@@ -213,14 +227,15 @@ export default function ChatScreen() {
             onPress={() => handleReopen(work, handoffUrl)}
           />
         )}
-        {stalledTask !== null && (
+        {heldTasks.map((task) => (
           <NoticeBar
-            text={toStalledNotice()}
-            action={isStalledStopping || resumeState?.error === null ? null : '이어서 하기'}
-            onPress={() => handleResume(stalledTask.taskId)}
-            secondAction={toStopAction(stalledTask.taskId)}
+            key={task.taskId}
+            text={toHeldNotice(task)}
+            action={canResume(task) ? '이어서 하기' : null}
+            onPress={() => handleResume(task.taskId)}
+            secondAction={toStopAction(task.taskId)}
           />
-        )}
+        ))}
         {hiddenNotice !== null && (
           <NoticeBar text={hiddenNotice} action={null} onPress={() => undefined} />
         )}
@@ -311,9 +326,10 @@ function toView(
   conversation: Conversation | null,
   lockedCards: ReadonlySet<string>,
   openTaskId: number | null,
+  stopStates: StopStates,
 ): { work: Work | null; handoffOrigin: string | null } {
   const { messages = [], activeTasks = [] } = conversation ?? {};
-  const work = toWork(activeTasks, openTaskId);
+  const work = toWork(activeTasks, openTaskId, (taskId) => stopStates.has(taskId));
   const card = findWaitingCard('HANDOFF', messages, activeTasks);
   if ((work !== null && !work.isWaitingForUser) || !card || lockedCards.has(toAnswerKey(card.id))) {
     return { work, handoffOrigin: null };
