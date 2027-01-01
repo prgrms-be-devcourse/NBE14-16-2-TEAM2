@@ -102,6 +102,47 @@ const { commandId, result } = JSON.parse(event.nativeEvent.data) as PageMessage;
 npm run build:page-script
 ```
 
+## APK로 설치하기
+
+Expo Go 없이 여는 Android 앱입니다. Android SDK를 설치하지 않아도 되도록 Expo 서버에서 빌드합니다(EAS Build). 명령은 `app` 폴더에서 실행합니다.
+
+> 배포한 서버의 HTTPS 주소가 먼저 필요합니다(HEDGEV2-54). Android 9부터 빌드한 앱은 기본값으로 `http://` 주소에 연결하지 못합니다. 앱 안의 브라우저로 여는 연습용 페이지도 마찬가지입니다.
+
+**1. 처음 한 번만** (빌드를 맡은 사람)
+
+[expo.dev](https://expo.dev)에서 계정을 만들고 로그인합니다.
+
+```bash
+npx eas-cli@latest login
+```
+
+프로젝트를 연결합니다. `app.json`에 생기는 `owner`와 `projectId`는 비밀 값이 아니므로 커밋합니다.
+
+```bash
+npx eas-cli@latest init
+```
+
+서버 주소를 등록합니다. 빌드에는 내 PC의 `.env`가 들어가지 않습니다.
+
+```bash
+npx eas-cli@latest env:set --environment preview --name EXPO_PUBLIC_API_URL --value https://{서버 주소} --visibility plaintext
+```
+
+**2. 빌드하기**
+
+```bash
+npx eas-cli@latest build --platform android --profile preview
+```
+
+처음 빌드할 때 서명 키를 만들지 물으면 Expo가 만들고 보관하게 합니다. 키가 바뀌면 이미 설치한 앱을 지우고 다시 설치해야 합니다.
+
+**3. 폰에 설치하기**
+
+빌드가 끝나면 나오는 링크나 QR 코드를 폰에서 열어 APK를 받고 설치합니다. 출처를 알 수 없는 앱이라는 안내가 나오면 설치에 쓰는 브라우저를 허용합니다.
+
+- **서버 주소를 바꿀 때:** 주소는 빌드할 때 앱에 들어갑니다. 등록한 값을 바꾸고 다시 빌드해 설치합니다.
+- **코드를 바꿨을 때:** Expo Go와 달리 바로 반영되지 않습니다. 다시 빌드해 설치합니다.
+
 ## 함께 지킬 것
 
 - **서버 요청:** 화면에서 `fetch`를 직접 쓰지 않고 `src/api/client.ts`의 `apiRequest`를 씁니다. 실패는 모두 `ApiError`로 오며, `message`가 아니라 `code`로 구분합니다.
