@@ -2,14 +2,18 @@
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
-
-const MAX_BODY_BYTES = 100_000;
+import { createBoard } from './board.mjs';
+import {
+  BodyTooLargeError, alertList, escapeHtml, formatTime, html, layout, readForm, redirect, resultRows,
+} from './http.mjs';
+import { createRoom } from './room.mjs';
 
 const TRACKS = ['백엔드', '프론트엔드', '모바일'];
 const MODES = ['오프라인', '온라인'];
 
 export function createPracticeServer() {
   const applications = [];
+  const sites = [createBoard(), createRoom()];
 
   return createServer(async (request, response) => {
     try {
@@ -23,7 +27,7 @@ export function createPracticeServer() {
         return html(response, 200, applyPage());
       }
       if (route === 'POST /meetup/apply') {
-        const form = await readForm(request);
+        const form = toApplication(await readForm(request));
         const errors = validate(form);
         if (errors.length > 0) {
           return html(response, 400, applyPage(form, errors));
@@ -41,6 +45,11 @@ export function createPracticeServer() {
       if (application) {
         return html(response, 200, resultPage(id, application));
       }
+      for (const handle of sites) {
+        if (await handle(request, response, route, pathname)) {
+          return;
+        }
+      }
       return html(response, 404, layout('없는 페이지', '<p>페이지를 찾을 수 없습니다.</p>'));
     } catch (error) {
       const status = error instanceof BodyTooLargeError ? 413 : 500;
@@ -52,19 +61,7 @@ export function createPracticeServer() {
   });
 }
 
-class BodyTooLargeError extends Error {}
-
-async function readForm(request) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
-      throw new BodyTooLargeError();
-    }
-    chunks.push(chunk);
-  }
-  const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+function toApplication(params) {
   const text = (name) => (params.get(name) ?? '').trim();
   return {
     name: text('name'),
@@ -100,7 +97,7 @@ function applyPage(form = { marketing: true }, errors = []) {
   return layout(
     '백엔드 모임 신청',
     `<p>1월 정기 모임 참가 신청을 받습니다.</p>
-    ${errors.length > 0 ? `<ul role="alert">${errors.map((error) => `<li>${error}</li>`).join('')}</ul>` : ''}
+    ${alertList(errors)}
     <form method="post" action="/meetup/apply">
       <label for="name">이름</label>
       <input id="name" name="name" required maxlength="50" value="${escapeHtml(form.name)}">
@@ -141,11 +138,11 @@ function resultPage(id, form) {
     ['신청 이유', form.motivation || '없음'],
     ['개인정보 수집 동의', form.privacy ? '동의함' : '동의 안 함'],
     ['마케팅 수신 동의', form.marketing ? '동의함' : '동의 안 함'],
-    ['신청한 시각', form.appliedAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })],
+    ['신청한 시각', formatTime(form.appliedAt)],
   ];
   return layout(
     '신청이 완료되었습니다',
-    `<dl>${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>
+    `${resultRows(rows)}
     <p><a href="/meetup/applications">신청 내역 보기</a></p>`,
   );
 }
@@ -162,48 +159,8 @@ function listPage(applications) {
   );
 }
 
-function layout(title, content) {
-  return `<!doctype html>
-<html lang="ko">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${title}</title>
-  <style>
-    body { max-width: 32rem; margin: 0 auto; padding: 1.5rem; font: 1rem/1.6 system-ui, sans-serif; }
-    form { display: grid; gap: 0.5rem; }
-    input:not([type=radio], [type=checkbox]), select, textarea, button { width: 100%; box-sizing: border-box; padding: 0.625rem; font: inherit; }
-    button { margin-top: 1rem; }
-    .choice { display: block; padding: 0.375rem 0; }
-    dl > div { display: flex; gap: 1rem; padding: 0.5rem 0; border-bottom: 1px solid #ddd; }
-    dt { flex: 0 0 9rem; }
-    dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-  </style>
-</head>
-<body>
-  <h1>${title}</h1>
-  ${content}
-</body>
-</html>`;
-}
-
 function checked(value) {
   return value ? ' checked' : '';
-}
-
-function escapeHtml(value = '') {
-  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-  return String(value).replace(/[&<>"']/g, (character) => entities[character]);
-}
-
-function html(response, status, body) {
-  response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  response.end(body);
-}
-
-function redirect(response, location) {
-  response.writeHead(303, { Location: location });
-  response.end();
 }
 
 function lanAddresses() {
@@ -218,10 +175,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // 0.0.0.0으로 열어야 같은 와이파이의 폰에서 접속할 수 있음
   createPracticeServer().listen(port, '0.0.0.0', () => {
     console.log('연습용 페이지를 열었습니다. (끄기: Ctrl+C)');
-    console.log(`  PC          http://localhost:${port}/meetup/apply`);
-    console.log(`  에뮬레이터  http://10.0.2.2:${port}/meetup/apply`);
-    for (const address of lanAddresses()) {
-      console.log(`  실제 폰     http://${address}:${port}/meetup/apply`);
+    const hosts = [
+      ['PC', 'localhost'],
+      ['에뮬레이터', '10.0.2.2'],
+      ...lanAddresses().map((address) => ['실제 폰', address]),
+    ];
+    for (const [place, host] of hosts) {
+      console.log(`  ${place}`);
+      for (const path of ['/meetup/apply', '/board/write', '/room/reserve']) {
+        console.log(`    http://${host}:${port}${path}`);
+      }
     }
   });
 }
