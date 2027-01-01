@@ -97,6 +97,24 @@ C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResul
 
 RESULT의 DONE은 명령 수행 성공이지 task 완료가 아니다.
 
+### 다른 사이트로 넘어갔을 때 (후보, Q22)
+
+[Q22](open-questions.md#q22-허용한-사이트가-다른-주소로-넘길-때)를 결정하기 전에는 구현하지 않는다. 읽기인 OPEN과 링크 CLICK에만 적용하고, 쓰기의 결과 처리는 바꾸지 않는다.
+
+1. C는 현재 페이지의 origin이 명령의 siteOrigin과 다르면 아무것도 실행하지 않고 SITE_NOT_ALLOWED로 답한다. 이때 `screen.url`에는 현재 origin만 넣고 `title`과 `text`는 null, `truncated`와 `hasPasswordField`는 false, `items`와 `submissionTargets`는 []로 보낸다. origin이 http나 https가 아니면 screen=null.
+2. D는 C의 결과를 그대로 B에 보낸다. D가 C를 부르기 전에 SITE_NOT_ALLOWED로 거절한 명령은 screen=null이다.
+3. B는 `screen.url`이 명령의 siteOrigin과 다를 때 아래처럼 처리한다.
+
+| 넘어간 사이트 | B의 처리 |
+|---|---|
+| 서버가 차단한 사이트 | 카드 없이 SITE_NOT_ALLOWED로 끝냄 |
+| 이미 허용함 | 그 사이트를 siteOrigin으로 하는 READ를 만듦 |
+| 허용하지 않음 | 그 사이트의 SITE_PERMISSION 카드를 보냄. ALLOW면 위와 같은 READ를 만들고, DENY면 SITE_NOT_ALLOWED로 끝냄 |
+
+- 이 READ는 새 commandId와 새 기한을 쓰는 일반 명령이다. 승인·권한·기한 확인을 똑같이 거친다.
+- 이 READ도 다른 사이트라는 답을 받으면 다시 만들지 않고 SITE_NOT_ALLOWED로 끝낸다.
+- 기다리는 동안 페이지가 닫혔으면 D는 PAGE_LOAD_FAILED로 답한다.
+
 ## 만료·중복·취소 (D04)
 
 명령은 생성+30초 만료 고정. B의 시계 권위와 앱의 안전 기한을 모두 검증한다. 앱 시각을 신뢰할 수 없으면 실행 금지. 만료된 명령은 기존 README 9번 기록 없음 규칙과 달리 **절대 다시 실행하지 않는다**. 새 계획으로 다시 승인받아야 한다.

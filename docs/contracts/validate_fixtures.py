@@ -3,6 +3,7 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import json
 import copy
+import re
 
 def require(condition, description):
     if not condition:
@@ -605,6 +606,14 @@ def validate_sprint2(data):
     require(is_push_data(cases["pushData"]["valid"]), "Push data has only taskId")
     require(not any(is_push_data(x) for x in cases["pushData"]["invalid"]), "Push data leaks")
 
+# 후보(Q22). 넘어간 사이트의 origin 말고는 아무것도 보내지 않음
+def validate_site_moved(data):
+    case = data["siteMovedCandidate"]
+    url = case["result"]["screen"]["url"]
+    require(re.fullmatch(r"https?://[a-z0-9.-]+(:[0-9]+)?", url) is not None, "Moved site is an origin only")
+    require(url != case["commandSiteOrigin"], "Moved site differs from the command")
+    require(case["result"] == {"status": "FAILED", "errorCode": "SITE_NOT_ALLOWED", "screen": {"url": url, "title": None, "text": None, "truncated": False, "hasPasswordField": False, "items": [], "submissionTargets": []}}, "Moved site has no content")
+
 def validate_version(data, readme):
     label = data["meta"]["version"] + (" 후보" if data["meta"].get("candidate") else "")
     require(f"Version: **{label}**" in readme, "README and fixture versions")
@@ -733,6 +742,8 @@ def check_rejects_corrupt_examples(data):
         ("resend when unknown", lambda x: find_case(x, "NO_RETRY_WHEN_UNKNOWN")["expected"].update(send=True)),
         ("briefing without limit", lambda x: x["sprint2"]["notificationRequests"]["BRIEF"].update(notAfter=None)),
         ("push data leak", lambda x: x["sprint2"]["pushData"]["valid"].update(title="백엔드 모임 신청")),
+        ("moved site leaks the path", lambda x: x["siteMovedCandidate"]["result"]["screen"].update(url="https://m.example.com/my?id=1")),
+        ("moved site leaks the text", lambda x: x["siteMovedCandidate"]["result"]["screen"].update(text="내 정보")),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:
@@ -741,6 +752,7 @@ def check_rejects_corrupt_examples(data):
         try:
             validate(corrupt)
             validate_sprint2(corrupt)
+            validate_site_moved(corrupt)
         except (ValueError, KeyError, StopIteration, TypeError):
             continue
         raise ValueError(f"Validator accepted corrupt fixture: {description}")
@@ -751,6 +763,7 @@ if __name__ == "__main__":
     fixtures = json.loads((folder / "fixtures.json").read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
     validate(fixtures)
     validate_sprint2(fixtures)
+    validate_site_moved(fixtures)
     validate_version(fixtures, (folder / "README.md").read_text(encoding="utf-8"))
     rejected = check_rejects_corrupt_examples(fixtures)
     print("PASS: contract fixture keys, enums, approval, approved values, screen chain, target and failure cases")

@@ -561,6 +561,22 @@
       "screen": null
     }
   },
+  "siteMovedCandidate": {
+    "commandSiteOrigin": "https://www.example.com",
+    "result": {
+      "status": "FAILED",
+      "errorCode": "SITE_NOT_ALLOWED",
+      "screen": {
+        "url": "https://m.example.com",
+        "title": null,
+        "text": null,
+        "truncated": false,
+        "hasPasswordField": false,
+        "items": [],
+        "submissionTargets": []
+      }
+    }
+  },
   "negativeCases": [
     {
       "case": "UNAPPROVED_WRITE",
