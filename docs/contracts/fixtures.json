@@ -1289,7 +1289,58 @@
         {"t": 41, "do": "ASK_USER", "by": "MODEL", "expect": {"card": null, "about": [], "notice": "TEXT"}},
         {"t": 50, "do": "ANSWER", "option": null, "about": [], "expect": {"httpStatus": 409, "code": "INVALID_STATE"}},
         {"t": 51, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
-      ], "expected": {"taskStatus": "FAILED", "reconciliationRequired": false}}
+      ], "expected": {"taskStatus": "FAILED", "reconciliationRequired": false}},
+      {"case": "READ_AFTER_FIRST_DELIVERY_FIELD_FAILURE_GOES_ON", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "READ_AFTER_FIRST_DELIVERY_FAILURE_GOES_ON", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 5, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "HELD_UNPROVEN_FIELD_FAILURE_ENDS_AFTER_AN_UNKNOWN_READ", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 30, "do": "EXPIRE_COMMANDS", "expect": {"expired": {"503": "RESULT_UNKNOWN"}}},
+        {"t": 31, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 40, "do": "RESUME", "expect": {"status": "EXECUTING", "reconciliationRequired": true}},
+        {"t": 41, "do": "ISSUE", "id": 506},
+        {"t": 42, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 43, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
+        {"t": 44, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "FAILED", "reconciliationRequired": false}},
+      {"case": "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 505}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 30, "do": "EXPIRE_COMMANDS", "expect": {"expired": {"505": "RESULT_UNKNOWN"}}},
+        {"t": 31, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 40, "do": "RESUME", "expect": {"status": "EXECUTING", "reconciliationRequired": true}},
+        {"t": 41, "do": "ISSUE", "id": 506},
+        {"t": 42, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 43, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
+        {"t": 44, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "AWAITING_INPUT", "reconciliationRequired": true}}
     ],
     "phoneStarts": [
       {"case": "FIRST_DELIVERY_STARTS", "isWrite": true, "record": "NONE", "remaining": "ENOUGH", "canSaveStarted": true, "expected": {"execute": true, "report": null}},

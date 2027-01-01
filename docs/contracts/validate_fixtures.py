@@ -531,7 +531,8 @@ def run_sequence(case, types):
             if task["status"] not in TERMINAL:
                 task.update(status="COMPLETED", flag=False)
         elif verdict == "UNKNOWN" and task["status"] not in TERMINAL and only_fields_unknown(writes(), guarantee):
-            end_fields_only()  # The server would ask here. About fields only it does not
+            if needs_confirmation(writes(), task["flag"], guarantee=guarantee):  # C. A field that failed without evidence does not raise the flag, so the task goes on
+                end_fields_only()  # The server would ask here. About fields only it does not
         elif verdict == "UNKNOWN" and unresolved and task["status"] not in TERMINAL:
             task.update(status="AWAITING_INPUT", flag=True, waitUntil=t + DAY)
             task["card"] = "SERVER_CONFIRMATION"
@@ -921,6 +922,18 @@ def check_rejects_corrupt_examples(data):
         ("mixed answer returns to the loop", lambda x: find_case(x, "SERVER_CARD_ABOUT_FIELD_AND_SUBMIT_FOLLOWS_THE_SUBMIT")["expected"].update(taskStatus="PLANNING", loopCalled=True)),
         ("mixed card answered as a model card", lambda x: find_case(x, "SERVER_CARD_ABOUT_FIELD_AND_SUBMIT_FOLLOWS_THE_SUBMIT").update(card="MODEL_QUESTION")),
         ("field answer alone ends the task", lambda x: find_case(x, "SERVER_CARD_ABOUT_FIELD_AND_SUBMIT_FOLLOWS_THE_SUBMIT").update(cardCommandIds=[503])),
+        ("unflagged field failure ends after a read", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["expected"].update(taskStatus="FAILED")),
+        ("unflagged field failure asks after a read", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["expected"].update(taskStatus="AWAITING_INPUT", reconciliationRequired=True)),
+        ("unflagged field failure raises the flag after a read", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["expected"].update(reconciliationRequired=True)),
+        ("read brings back the used-up approval", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["events"][7].pop("expect")),
+        ("read after a proven field failure ends the task", lambda x: find_case(x, "READ_AFTER_FIRST_DELIVERY_FIELD_FAILURE_GOES_ON")["expected"].update(taskStatus="FAILED")),
+        ("read after a proven field failure uses up approval", lambda x: find_case(x, "READ_AFTER_FIRST_DELIVERY_FIELD_FAILURE_GOES_ON")["events"][-1].update(expect={"issued": False})),
+        ("read after a proven submit failure asks", lambda x: find_case(x, "READ_AFTER_FIRST_DELIVERY_FAILURE_GOES_ON")["expected"].update(taskStatus="AWAITING_INPUT", reconciliationRequired=True)),
+        ("held field failure goes on after a read", lambda x: find_case(x, "HELD_UNPROVEN_FIELD_FAILURE_ENDS_AFTER_AN_UNKNOWN_READ")["expected"].update(taskStatus="EXECUTING", reconciliationRequired=True)),
+        ("write after the held field end by a read", lambda x: find_case(x, "HELD_UNPROVEN_FIELD_FAILURE_ENDS_AFTER_AN_UNKNOWN_READ")["events"][-1].pop("expect")),
+        ("held submit failure goes on after a read", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ")["expected"].update(taskStatus="EXECUTING")),
+        ("held submit failure ends without a card after a read", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ")["expected"].update(taskStatus="FAILED", reconciliationRequired=False)),
+        ("write beside the card after a read", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ")["events"][-1].pop("expect")),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:
