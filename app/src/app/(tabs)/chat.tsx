@@ -12,7 +12,7 @@ import {
 
 import type { Conversation } from '@/api/messages';
 import { isBrowserFirst, toWork, type ViewChoice, type Work } from '@/browser/command-permission';
-import { findLeftUrl, isPageOf } from '@/browser/open-page';
+import { findHandoffUrl, findLeftUrl, isPageOf } from '@/browser/open-page';
 import { useCommandLoop } from '@/browser/use-command-loop';
 import { usePageCommands } from '@/browser/use-page-commands';
 import { canAnswer, findWaitingCard } from '@/chat/can-answer';
@@ -21,6 +21,7 @@ import type { Message } from '@/chat/messages';
 import { toAnswerKey, toPlanKey } from '@/chat/plan-locks';
 import { useChat } from '@/chat/use-chat';
 import { useChatActions } from '@/chat/use-chat-actions';
+import { useTaskResume } from '@/chat/use-task-resume';
 import { BrowserView } from '@/components/browser-view';
 import { ChatInput } from '@/components/chat-input';
 import { MessageItem } from '@/components/message-item';
@@ -40,28 +41,78 @@ export default function ChatScreen() {
     send,
     decide,
     answer,
+    stop,
+    stopStates,
+    isStopped,
+    releaseStop,
   } = useChatActions(conversation, refresh);
+  const { resumeStates, resume } = useTaskResume(conversation, refresh, isStopped);
   const messages = conversation?.messages ?? [];
   const activeTasks = conversation?.activeTasks ?? [];
 
   const commands = usePageCommands();
-  const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage);
+  const status = useCommandLoop(commands.executeCommand, activeTasks, commands.closePage, isStopped);
 
   // 일이 시작되면 저절로 브라우저를 보여 주고, 사용자가 화면을 바꾸면 그 일이 끝날 때까지 그대로 둠
   const { pages } = commands;
   const openTaskId = pages.current?.taskId ?? null;
-  const { work, isHandoff } = useMemo(
+  const { work, handoffOrigin } = useMemo(
     () => toView(conversation, lockedCards, openTaskId),
     [conversation, lockedCards, openTaskId],
   );
+  const isHandoff = handoffOrigin !== null;
   const workKey = work?.key ?? null;
   const [viewChoice, setViewChoice] = useState<ViewChoice | null>(null);
   const hasBrowser = work !== null && isPageOf(pages, work.taskId);
   const isBrowserShown = hasBrowser && isBrowserFirst(work, viewChoice);
   // 직접 하기 카드를 기다리며 브라우저를 볼 때만 페이지를 만질 수 있음
   const isUserControl = isHandoff && isBrowserShown;
-  // 직접 하기 카드의 페이지를 다른 작업이 바꿨으면 다시 열 주소
-  const leftUrl = isHandoff && work !== null ? findLeftUrl(pages, work.taskId) : null;
+  // 직접 하기 카드의 페이지를 다른 작업이 바꿨거나, 앱을 껐다 켜서 닫혔으면 다시 열 주소
+  const handoffUrl =
+    handoffOrigin !== null && work !== null
+      ? findHandoffUrl(pages, work.taskId, handoffOrigin)
+      : null;
+  const isPageTaken = work !== null && findLeftUrl(pages, work.taskId) !== null;
+
+  // 앱이 응답하지 않아 멈춘 작업. 앱을 열 때 저절로 이어서 하고, 그래도 멈춰 있으면 버튼을 누름
+  const stalledTask = activeTasks.find((task) => task.status === 'AWAITING_APP') ?? null;
+  const resumeState = stalledTask === null ? undefined : resumeStates.get(stalledTask.taskId);
+
+  const isStalledStopping =
+    stalledTask !== null && stopStates.get(stalledTask.taskId) === 'stopping';
+
+  function toStalledNotice() {
+    if (isStalledStopping) {
+      return STOP_NOTICE.stopping;
+    }
+    if (resumeState === undefined) {
+      return '앱이 응답하지 않아 멈춘 작업이 있어요.';
+    }
+    return resumeState.error ?? '멈춘 작업을 이어서 하는 중이에요.';
+  }
+
+  function handleResume(taskId: number) {
+    releaseStop(taskId);
+    resume(taskId);
+  }
+
+  // 취소를 요청하는 중에는 다시 누를 수 없음
+  function toStopAction(taskId: number) {
+    const state = stopStates.get(taskId);
+    return state === 'stopping'
+      ? null
+      : { label: state === 'failed' ? '다시 멈추기' : '멈춤', onPress: () => stop(taskId) };
+  }
+
+  function toWorkNotice({ taskId, isChecking }: Work) {
+    if (isHandoff) {
+      return HANDOFF_NOTICE[isBrowserShown ? 'browser' : 'chat'];
+    }
+    if (isStopped(taskId, activeTasks)) {
+      return STOP_NOTICE[stopStates.get(taskId) ?? 'stopping'];
+    }
+    return isChecking ? '사이트에 반영됐는지 확인하는 중이에요.' : status;
+  }
 
   function handleReopen(target: Work, url: string) {
     if (commands.reopenPage(target.taskId, url)) {
@@ -143,18 +194,31 @@ export default function ChatScreen() {
       <View
         onLayout={(event) => setNoticeHeight(event.nativeEvent.layout.height)}
         style={styles.notices}>
-        {workKey !== null && (hasBrowser || !isHandoff) && (
+        {work !== null && (hasBrowser || !isHandoff) && (
           <NoticeBar
-            text={isHandoff ? HANDOFF_NOTICE[isBrowserShown ? 'browser' : 'chat'] : status}
+            text={toWorkNotice(work)}
             action={hasBrowser ? (isBrowserShown ? '대화 보기' : '브라우저 보기') : null}
-            onPress={() => setViewChoice({ workKey, isBrowser: !isBrowserShown })}
+            onPress={() => setViewChoice({ workKey: work.key, isBrowser: !isBrowserShown })}
+            secondAction={work.canStop ? toStopAction(work.taskId) : null}
           />
         )}
-        {work !== null && leftUrl !== null && (
+        {work !== null && handoffUrl !== null && (
           <NoticeBar
-            text="다른 작업이 페이지를 바꿨어요. 다시 열어서 직접 해 주세요."
-            action="다시 열기"
-            onPress={() => handleReopen(work, leftUrl)}
+            text={
+              isPageTaken
+                ? '다른 작업이 페이지를 바꿨어요. 다시 열어서 직접 해 주세요.'
+                : '직접 할 페이지가 닫혀 있어요. 열어서 직접 해 주세요.'
+            }
+            action={isPageTaken ? '다시 열기' : '열기'}
+            onPress={() => handleReopen(work, handoffUrl)}
+          />
+        )}
+        {stalledTask !== null && (
+          <NoticeBar
+            text={toStalledNotice()}
+            action={isStalledStopping || resumeState?.error === null ? null : '이어서 하기'}
+            onPress={() => handleResume(stalledTask.taskId)}
+            secondAction={toStopAction(stalledTask.taskId)}
           />
         )}
         {hiddenNotice !== null && (
@@ -235,20 +299,35 @@ const HANDOFF_NOTICE = {
   browser: '직접 할 일을 마치면 대화로 돌아가 계속을 눌러 주세요.',
 };
 
+const STOP_NOTICE = {
+  stopping: '작업을 멈추는 중이에요.',
+  failed: '서버에서 작업을 취소하지 못했어요. 앱은 이 작업을 더 진행하지 않아요.',
+};
+
 // 화면에 보여 줄 일. 앱이 진행 중인 작업이 없고 직접 하기 카드를 기다리면 그 카드의 일을 보여 줌
 // 진행 중인 작업이 있으면 같은 브라우저를 쓰므로 사용자가 만질 수 없음. 계속을 누른 카드도 바로 막음
+// handoffOrigin: 직접 할 사이트. 직접 할 일이 없으면 null
 function toView(
   conversation: Conversation | null,
   lockedCards: ReadonlySet<string>,
   openTaskId: number | null,
-): { work: Work | null; isHandoff: boolean } {
+): { work: Work | null; handoffOrigin: string | null } {
   const { messages = [], activeTasks = [] } = conversation ?? {};
   const work = toWork(activeTasks, openTaskId);
   const card = findWaitingCard('HANDOFF', messages, activeTasks);
   if ((work !== null && !work.isWaitingForUser) || !card || lockedCards.has(toAnswerKey(card.id))) {
-    return { work, isHandoff: false };
+    return { work, handoffOrigin: null };
   }
-  return { work: { key: `handoff:${card.id}`, taskId: card.taskId, isWaitingForUser: true }, isHandoff: true };
+  return {
+    work: {
+      key: `handoff:${card.id}`,
+      taskId: card.taskId,
+      isWaitingForUser: true,
+      isChecking: false,
+      canStop: false,
+    },
+    handoffOrigin: card.payload.siteOrigin,
+  };
 }
 
 const styles = StyleSheet.create({

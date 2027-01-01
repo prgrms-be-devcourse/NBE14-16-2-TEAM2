@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadTs } from '../../scripts/load-ts.mjs';
 
-const { findLeftUrl, isPageOf, NO_PAGES, openNext } = await loadTs(
+const { findHandoffUrl, findLeftUrl, isPageOf, NO_PAGES, openNext } = await loadTs(
   new URL('./open-page.ts', import.meta.url),
 );
 
@@ -37,4 +37,13 @@ test('다른 작업이 바꾼 페이지는 바뀌기 전에 있던 주소로 다
   assert.equal(isPageOf(reopened, 1), true);
   assert.equal(findLeftUrl(reopened, 1), null);
   assert.equal(findLeftUrl(reopened, 2), URL_B);
+});
+
+test('직접 하기 카드의 페이지가 닫혔으면 보던 주소를, 모르면 카드의 사이트를 엶', () => {
+  const site = 'http://localhost:8090';
+  assert.equal(findHandoffUrl(NO_PAGES, 1, site), site);
+  const opened = openNext(NO_PAGES, 1, URL_A, '');
+  assert.equal(findHandoffUrl(opened, 1, site), null);
+  const taken = openNext(opened, 2, URL_B, LOGIN_A);
+  assert.equal(findHandoffUrl(taken, 1, site), LOGIN_A);
 });

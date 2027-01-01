@@ -51,6 +51,29 @@ export async function answerCard(
   });
 }
 
+// 취소하거나 이어서 한 뒤의 작업
+type ChangedTask = {
+  taskId: number;
+  status: TaskStatus;
+  reconciliationRequired: boolean; // 이미 보낸 쓰기가 사이트에 반영됐는지 확인하는 중인지
+};
+
+// 끝나지 않은 작업을 멈추고 취소. 어느 폰에서나 할 수 있어 Device-Id가 필요 없음
+export async function cancelTask(requestKey: string, taskId: number): Promise<ChangedTask> {
+  return apiRequest<ChangedTask>(`/api/tasks/${taskId}/cancel`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': requestKey },
+  });
+}
+
+// 앱이 응답하지 않아 멈춘 작업(AWAITING_APP)을 이 폰에서 이어서 함
+export async function resumeTask(deviceId: number, taskId: number): Promise<ChangedTask> {
+  return apiRequest<ChangedTask>(`/api/tasks/${taskId}/resume`, {
+    method: 'POST',
+    headers: { 'Device-Id': String(deviceId) },
+  });
+}
+
 function writeHeaders(deviceId: number, requestKey: string): Record<string, string> {
   return { 'Device-Id': String(deviceId), 'Idempotency-Key': requestKey };
 }

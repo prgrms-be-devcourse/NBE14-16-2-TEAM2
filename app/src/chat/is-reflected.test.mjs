@@ -84,3 +84,11 @@ test('대화를 받기 전에는 요청을 보내지 않고, 받은 뒤에는 �
   // 메시지가 화면에서 밀려났어도 진행 중인 작업은 전부터 있던 작업
   assert.equal(toRequest('신청해 줘', chat([{ ...TASK, taskId: 3 }], [old])).afterTaskId, 3);
 });
+
+test('취소는 작업이 목록에서 빠졌거나 CANCELED이면 반영된 것으로 봄', () => {
+  const sent = { type: 'CANCEL', taskId: 1 };
+  assert.equal(isReflected(sent, chat([{ ...TASK, status: 'EXECUTING' }])), false);
+  assert.equal(isReflected(sent, chat([{ ...TASK, status: 'AWAITING_APP' }])), false);
+  assert.equal(isReflected(sent, chat([{ ...TASK, status: 'CANCELED' }])), true);
+  assert.equal(isReflected(sent, chat([{ ...TASK, taskId: 2, status: 'EXECUTING' }])), true);
+});

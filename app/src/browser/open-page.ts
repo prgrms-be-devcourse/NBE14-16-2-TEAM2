@@ -26,3 +26,9 @@ export function isPageOf({ current }: Pages, taskId: number): boolean {
 export function findLeftUrl(pages: Pages, taskId: number): string | null {
   return isPageOf(pages, taskId) ? null : (pages.leftUrls[taskId] ?? null);
 }
+
+// 직접 하기 카드의 페이지가 닫혀 있을 때 열 주소. 열려 있으면 null
+// 앱을 껐다 켜면 보던 주소를 모르므로 카드에 적힌 사이트의 첫 화면을 엶
+export function findHandoffUrl(pages: Pages, taskId: number, siteOrigin: string): string | null {
+  return isPageOf(pages, taskId) ? null : (findLeftUrl(pages, taskId) ?? siteOrigin);
+}

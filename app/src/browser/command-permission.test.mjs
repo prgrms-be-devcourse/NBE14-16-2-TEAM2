@@ -106,3 +106,23 @@ test('진행 중인 작업이 여럿이면 지금 페이지를 연 작업을 보
   // 페이지를 연 작업이 사용자를 기다리면 진행 중인 작업이 먼저
   assert.equal(toWork([TASK, { ...next, status: 'AWAITING_APPROVAL' }], 2).taskId, 1);
 });
+
+test('비서가 일하는 동안에만 멈출 수 있음', () => {
+  for (const status of ['PLANNING', 'APPROVED', 'EXECUTING']) {
+    assert.equal(toWork([{ ...TASK, status }]).canStop, true, status);
+  }
+  for (const status of ['AWAITING_INPUT', 'AWAITING_APP', 'CANCELED']) {
+    const work = toWork([{ ...TASK, status, reconciliationRequired: true }]);
+    assert.equal(work.canStop, false, status);
+  }
+});
+
+test('이미 보낸 쓰기를 확인하는 작업은 확인 중으로 표시', () => {
+  const isChecking = (status, reconciliationRequired) =>
+    toWork([{ ...TASK, status, reconciliationRequired }]).isChecking;
+  assert.equal(isChecking('EXECUTING', true), true);
+  assert.equal(isChecking('CANCELED', true), true);
+  assert.equal(isChecking('EXECUTING', false), false);
+  assert.equal(isChecking('AWAITING_INPUT', true), false);
+  assert.equal(isChecking('AWAITING_APP', true), false); // 이어서 하기 전에는 확인하지 않음
+});

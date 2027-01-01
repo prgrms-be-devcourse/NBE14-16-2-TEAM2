@@ -8,6 +8,7 @@ export type CommandLoopDeps = {
   getDeviceId: () => number | null;
   getActiveTasks: () => ActiveTask[]; // 채팅이 마지막으로 조회한 작업
   mayHaveCommand: (task: ActiveTask) => boolean;
+  isStopped: (taskId: number) => boolean; // 사용자가 멈춘 작업인지
   claim: (deviceId: number) => Promise<Command | null>;
   execute: (command: Command) => Promise<ExecutionResult>;
   send: (deviceId: number, commandId: number, result: ExecutionResult) => Promise<void>;
@@ -52,14 +53,15 @@ export function createCommandLoop(deps: CommandLoopDeps) {
     if (tasks.length === 0) {
       deps.closePage(); // 모두 끝나면 화면을 남겨 두지 않음. 승인을 기다리는 작업이 있으면 이어서 써야 하므로 둠
     }
-    if (!tasks.some(deps.mayHaveCommand)) {
+    // 멈춘 작업만 있으면 가져오지도 않음. 가져온 쓰기는 서버가 실행됐을 수 있다고 봄
+    if (!tasks.some((task) => deps.mayHaveCommand(task) && !deps.isStopped(task.taskId))) {
       deps.onStatus('진행 중인 작업이 없어요.');
       return;
     }
 
     const command = deps.isActive() ? await deps.claim(deviceId) : null;
-    // 기다리는 동안 화면이 닫혔으면 실행하지 않음. 서버가 같은 명령을 다시 줌
-    if (!command || !deps.isActive()) {
+    // 기다리는 동안 화면이 닫혔거나 사용자가 멈췄으면 실행하지 않음. 취소하지 않은 작업이면 서버가 같은 명령을 다시 줌
+    if (!command || !deps.isActive() || deps.isStopped(command.taskId)) {
       deps.onStatus('다음 할 일을 기다리는 중이에요.');
       return;
     }

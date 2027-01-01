@@ -39,7 +39,7 @@ function toSites(origins) {
 
 // 결과를 받을 때까지 같은 명령을 다시 주는 가짜 서버. origins와 isDown은 시험 중에 바꿀 수 있음
 function setUp(commands, origins) {
-  const server = { origins, isDown: false, lookups: 0, started: [], ran: [], sent: [] };
+  const server = { origins, isDown: false, isStopped: false, lookups: 0, started: [], ran: [], sent: [] };
   const queue = [...commands];
   const results = new Map();
   const records = {
@@ -49,9 +49,11 @@ function setUp(commands, origins) {
     saveResult: (id, result) => results.set(id, result),
   };
   const source = {
+    isStopped: () => server.isStopped,
     getActiveTasks: async () => [TASK],
     getAllowedSites: async () => {
       server.lookups += 1;
+      server.onLookup?.();
       if (server.isDown) {
         throw new Error('서버에 연결하지 못했어요.');
       }
@@ -62,6 +64,7 @@ function setUp(commands, origins) {
     getDeviceId: () => 7,
     getActiveTasks: () => [TASK],
     mayHaveCommand,
+    isStopped: () => server.isStopped,
     claim: async () => queue[0] ?? null,
     execute: (command) =>
       runOnce(
@@ -138,6 +141,7 @@ test('사이트를 조회하지 못하면 결과를 보내지 않고, 같은 명
 
 test('작업은 쓰기일 때만 조회하고, 조회하지 못하면 사이트를 허용했어도 Error 발생', async () => {
   const source = {
+    isStopped: () => false,
     getActiveTasks: async () => {
       throw new Error('서버에 연결하지 못했어요.');
     },
@@ -149,4 +153,17 @@ test('작업은 쓰기일 때만 조회하고, 조회하지 못하면 사이트�
     allowedOrigins: [SITE],
   });
   await assert.rejects(fetchPermission(INPUT, source));
+});
+
+test('실행 직전의 조회 중에 멈추면 누르지 않고, 시작한 기록과 결과도 남기지 않음', async () => {
+  for (const command of [OPEN, READ, INPUT]) {
+    const { tick, server } = setUp([command], [SITE]);
+    server.onLookup = () => {
+      server.isStopped = true;
+    };
+    await assert.rejects(tick());
+    await tick(); // 그 뒤에도 가져오지 않음
+    assert.deepEqual([server.ran, server.started, server.sent], [[], [], []], command.type);
+    assert.equal(server.lookups, 1, command.type);
+  }
 });

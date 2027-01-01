@@ -4,17 +4,18 @@ import type { CommandPermission } from '@/browser/check-command';
 import type { Command } from '@/browser/page-script';
 
 // 앱이 명령을 받으러 가야 하는 작업인지. 사용자의 답이나 승인을 기다리는 작업에는 명령이 없음 (공통 계약 02)
-export function mayHaveCommand({ status, reconciliationRequired }: ActiveTask): boolean {
-  return (
-    status === 'PLANNING' ||
-    status === 'APPROVED' ||
-    status === 'EXECUTING' ||
-    reconciliationRequired
-  );
+export function mayHaveCommand(task: ActiveTask): boolean {
+  return isRunning(task) || task.reconciliationRequired;
 }
 
 // 화면에 보여 줄 일. key는 일을 구분하는 값
-export type Work = { key: string; taskId: number; isWaitingForUser: boolean };
+export type Work = {
+  key: string;
+  taskId: number;
+  isWaitingForUser: boolean;
+  isChecking: boolean; // 이미 보낸 쓰기가 반영됐는지 확인하는 중인지. 새로 실행하는 것이 아님
+  canStop: boolean; // 비서가 일하는 중이라 멈출 수 있는지
+};
 
 // 지금 하는 일. 명령이 있을 작업이 없으면 null
 // 반영됐는지 모르는 작업은 확인될 때까지 목록에 남으므로, 진행 중인 작업과 사용자를 기다리는 작업보다 뒤에 고름
@@ -36,6 +37,8 @@ export function toWork(activeTasks: ActiveTask[], openTaskId: number | null = nu
     key: `${task.taskId}:${task.planVersion}:${toStep(task)}`,
     taskId: task.taskId,
     isWaitingForUser: isWaitingForUser(task),
+    isChecking: task.reconciliationRequired && !isWaitingForUser(task) && task.status !== 'AWAITING_APP',
+    canStop: isRunning(task),
   };
 }
 
@@ -50,6 +53,10 @@ function toStep(task: ActiveTask): string {
 // 반영됐는지 확인하는 중이어도 사용자의 답이나 승인이 필요할 수 있음
 function isWaitingForUser({ status }: ActiveTask): boolean {
   return status === 'AWAITING_INPUT' || status === 'AWAITING_APPROVAL';
+}
+
+function isRunning({ status }: ActiveTask): boolean {
+  return status === 'PLANNING' || status === 'APPROVED' || status === 'EXECUTING';
 }
 
 // 사용자가 대화 보기나 브라우저 보기를 누른 기록
@@ -81,18 +88,23 @@ export function toPermission(
 type PermissionSource = {
   getActiveTasks: () => Promise<ActiveTask[]>;
   getAllowedSites: () => Promise<AllowedSite[]>;
+  isStopped: (taskId: number) => boolean; // 사용자가 멈춘 작업인지
 };
 
 // 명령을 실행하기 직전에 서버에서 조회. 그사이 작업을 취소하거나 사이트 허용을 해제했을 수 있으므로 저장해 두지 않음
 // 하나라도 조회하지 못하면 Error 발생. 허용하지 않은 것으로 답하면 명령이 실패로 끝나 다시 시도할 수 없음
 export async function fetchPermission(
   command: Command,
-  { getActiveTasks, getAllowedSites }: PermissionSource,
+  { getActiveTasks, getAllowedSites, isStopped }: PermissionSource,
 ): Promise<CommandPermission> {
   const [activeTasks, sites] = await Promise.all([
     command.isWrite ? getActiveTasks() : [], // 읽기는 승인이 필요 없음
     getAllowedSites(),
   ]);
+  // 페이지를 기다리거나 조회하는 동안 [멈춤]을 눌렀을 수 있음. 아직 시작하지 않았으므로 결과를 보내지 않음
+  if (isStopped(command.taskId)) {
+    throw new Error('사용자가 멈춘 작업이에요.');
+  }
   return toPermission(
     command.taskId,
     activeTasks,

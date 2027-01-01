@@ -3,12 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { ApiError } from '@/api/client';
 import type { Conversation } from '@/api/messages';
-import { answerCard, createTask, decideTask, type Answer } from '@/api/tasks';
+import { answerCard, cancelTask, createTask, decideTask, type Answer } from '@/api/tasks';
 import { isOutdated, isUnclear } from '@/chat/action-failure';
 import { isReflected, toRequest, type Sent } from '@/chat/is-reflected';
 import type { Decision } from '@/chat/messages';
 import { createPlanLocks, toAnswerKey, toPlanKey } from '@/chat/plan-locks';
 import { createRequestKeys } from '@/chat/request-key';
+import { createTaskStops, type StopState } from '@/chat/task-stops';
 import { getDeviceId } from '@/device/device-store';
 
 // done: 서버가 받음, failed: 반영되지 않음, stale: 최신 대화를 봐야 알 수 있음
@@ -20,12 +21,14 @@ type Refresh = (onFresh?: () => void) => void;
 // text: 사용자가 닫으면 null. 닫아도 unclear는 남겨, 반영되면 입력칸에 남은 같은 글을 지움
 type Failure = { text: string | null; unclear: Sent | null };
 
-// 요청 보내기, 승인·거절, 카드에 답하기. 실패해도 자동으로 다시 보내지 않고, 사용자가 대화를 보고 다시 누름
+// 요청 보내기, 승인·거절, 카드에 답하기, 멈추기. 실패해도 자동으로 다시 보내지 않고, 사용자가 대화를 보고 다시 누름
 export function useChatActions(conversation: Conversation | null, refresh: Refresh) {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [requestKeys] = useState(() => createRequestKeys<Sent>(randomUUID));
   const [lockedCards, setLockedCards] = useState<ReadonlySet<string>>(new Set());
   const [cardLocks] = useState(() => createPlanLocks(setLockedCards));
+  const [stopStates, setStopStates] = useState<ReadonlyMap<number, StopState>>(new Map());
+  const [stops] = useState(() => createTaskStops(setStopStates));
 
   // 문구를 닫았거나 그 뒤에 다른 요청을 보냈어도, 반영된 요청은 모두 끝난 것으로 처리
   useEffect(() => {
@@ -142,6 +145,23 @@ export function useChatActions(conversation: Conversation | null, refresh: Refre
     [cardLocks, run, settle],
   );
 
+  // 누른 즉시 이 폰의 새 명령을 막고, 서버에도 취소를 요청
+  const stop = useCallback(
+    async (taskId: number) => {
+      if (!stops.start(taskId)) {
+        return;
+      }
+      const outcome = await run(`cancel ${taskId}`, { type: 'CANCEL', taskId }, (_, key) =>
+        cancelTask(key, taskId),
+      );
+      if (outcome !== 'done') {
+        stops.fail(taskId);
+      }
+      refresh();
+    },
+    [refresh, run, stops],
+  );
+
   const clearError = useCallback(
     () => setFailure((previous) => previous && { ...previous, text: null }),
     [],
@@ -154,11 +174,15 @@ export function useChatActions(conversation: Conversation | null, refresh: Refre
 
   return {
     error: failure === null || settled !== null ? null : failure.text,
-    reflectedText: settled === null || settled.type === 'DECISION' ? null : settled.text,
+    reflectedText: settled === null || !('text' in settled) ? null : settled.text,
     clearError,
     lockedCards,
     send,
     decide,
     answer,
+    stop,
+    stopStates,
+    isStopped: stops.isStopped,
+    releaseStop: stops.release,
   };
 }
