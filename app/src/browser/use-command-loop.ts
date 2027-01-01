@@ -5,9 +5,10 @@ import { AppState } from 'react-native';
 import { claimCommand, sendCommandResult } from '@/api/browser-commands';
 import { ApiError } from '@/api/client';
 import { getActiveTasks, type ActiveTask } from '@/api/messages';
+import { getAllowedSites } from '@/api/sites';
 import type { CommandPermission, ExecutionResult } from '@/browser/check-command';
 import { createCommandLoop } from '@/browser/command-loop';
-import { mayHaveCommand, toPermission } from '@/browser/command-permission';
+import { fetchPermission, mayHaveCommand } from '@/browser/command-permission';
 import { clearSavedResult, findSavedResult, removeOldRecords } from '@/browser/command-store';
 import type { Command } from '@/browser/page-script';
 import { getDeviceId } from '@/device/device-store';
@@ -58,7 +59,8 @@ export function useCommandLoop(
       getActiveTasks: () => activeTasksRef.current,
       mayHaveCommand,
       claim: claimCommand,
-      execute: (command) => executeCommand(command, () => getPermission(command)),
+      execute: (command) =>
+        executeCommand(command, () => fetchPermission(command, { getActiveTasks, getAllowedSites })),
       send: sendCommandResult,
       findUnsent: findSavedResult,
       clearSaved: clearSavedResult,
@@ -87,15 +89,4 @@ export function useCommandLoop(
   }, [closePage, executeCommand]);
 
   return status;
-}
-
-// 쓰기는 실행하기 직전에 승인 상태를 다시 조회. 그사이 취소했을 수 있음
-async function getPermission(command: Command): Promise<CommandPermission> {
-  return toPermission(command.taskId, command.isWrite ? await getActiveTasks() : [], allowedOrigins());
-}
-
-// 허용한 사이트를 조회하는 API(HEDGEV2-27)가 생기기 전까지 연습용 사이트만 허용
-function allowedOrigins(): string[] {
-  const practiceUrl = process.env.EXPO_PUBLIC_PRACTICE_URL;
-  return practiceUrl ? [new URL(practiceUrl).origin] : [];
 }

@@ -27,7 +27,7 @@ cp .env.example .env
 
 PC의 와이파이 IP는 macOS에서 `ipconfig getifaddr en0`, Windows에서 `ipconfig`로 확인합니다. 실제 폰에서 `localhost`는 PC가 아니라 폰 자신을 가리킵니다.
 
-앱 안의 브라우저를 시험하려면 `EXPO_PUBLIC_PRACTICE_URL`에 [연습용 신청서](../practice/README.md)의 주소도 채웁니다. 레포 루트 `.env`의 `PRACTICE_SITE_ORIGINS`에도 같은 주소를 경로 없이 넣습니다. 채팅에서 신청서의 주소와 함께 요청하면 앱이 서버의 명령을 받아 신청서를 읽고, 승인한 뒤 제출합니다. 앱은 채팅 탭이 보이는 동안에만 명령을 받습니다. `api`와 `worker`가 모두 켜져 있어야 합니다.
+앱 안의 브라우저를 시험하려면 [연습용 신청서](../practice/README.md)를 켜고, 레포 루트 `.env`의 `PRACTICE_SITE_ORIGINS`에 그 주소를 경로 없이 넣습니다(예: `http://{PC의 와이파이 IP}:8090`). 앱의 `.env`에는 넣지 않습니다. 서버가 시작할 때 이 주소를 미리 허용해 둡니다. 전에 허용을 해제했다면 사이트 허용 카드가 먼저 나오니, 카드에서 다시 허용합니다. 채팅에서 신청서의 주소와 함께 요청하면 앱이 서버의 명령을 받아 신청서를 읽고, 승인한 뒤 제출합니다. 앱은 채팅 탭이 보이는 동안에만 명령을 받습니다. `api`와 `worker`가 모두 켜져 있어야 합니다.
 
 **3. 앱 실행하기** (`app` 폴더에서)
 
@@ -81,7 +81,7 @@ const { commandId, result } = JSON.parse(event.nativeEvent.data) as PageMessage;
 | `CLICK` | 성공하면 `screen`이 `null`로 옵니다. 새 페이지가 뜨거나 화면이 멈춘 뒤, 같은 `commandId`로 `READ`를 실행해 받은 `result`를 서버에 보냅니다. |
 
 - **실패해도 화면이 함께 올 수 있습니다.** 참고용이라 그 화면의 번호로는 명령을 보내지 않습니다. 다음 명령을 보내려면 `READ`부터 실행합니다.
-- **허용한 사이트에서만 실행합니다.** 지금 페이지가 `siteOrigin`과 다르면 아무것도 하지 않고 `screen` 없이 `SITE_NOT_ALLOWED`로 답합니다. `CLICK` 뒤에 이어서 실행하는 `READ`도 같으므로, 원래 명령의 `siteOrigin`을 그대로 넣습니다.
+- **허용한 사이트에서만 실행합니다.** 앱은 명령을 실행하기 직전마다 `GET /api/sites`로 허용한 사이트를 조회하고, `siteOrigin`이 목록에 없으면 `SITE_NOT_ALLOWED`로 답합니다. 조회하지 못하면 실행하지 않고 결과도 보내지 않으며, 기한 안에 같은 명령을 다시 받아 시도합니다. 스크립트도 지금 페이지가 `siteOrigin`과 다르면 아무것도 하지 않고 `screen` 없이 `SITE_NOT_ALLOWED`로 답합니다. `CLICK` 뒤에 이어서 실행하는 `READ`도 같으므로, 원래 명령의 `siteOrigin`을 그대로 넣습니다.
 - **비밀번호, 인증번호, 카드 정보 칸은 읽거나 입력하지 않습니다.** 인증번호와 카드 정보는 `autocomplete`가 `one-time-code`이거나 `cc-`로 시작하는 칸만 알아봅니다. `hasPasswordField`는 비밀번호 칸이 있을 때만 `true`입니다.
 - **누르거나 입력하기 전에 스크립트가 화면을 비교합니다.** 마지막으로 읽은 뒤 주소, 항목(번호·종류·이름), 제출 대상 중 하나라도 바뀌었으면 실행하지 않고 `SCREEN_CHANGED`로 답합니다. 페이지가 새로 열렸을 때도 같습니다. 화면은 그대로인데 번호가 없거나 종류가 맞지 않으면 `ELEMENT_NOT_FOUND`입니다. 앱은 화면을 따로 비교하지 않고 받은 코드를 그대로 서버에 보냅니다.
 - **제출 버튼에는 `expectedTarget`이 꼭 필요합니다.** 없거나 지금 제출 대상과 다르면 누르지 않고 `SCREEN_CHANGED`로 답합니다.
