@@ -67,7 +67,7 @@ EventOutcome answerOutcome(long taskId, long messageId, String optionId);
 - **트랜잭션:** 호출자의 트랜잭션에 참여하고 작업 행을 잠근 뒤 다시 읽는다. 잠금 순서는 기존대로 devices → tasks → 그 밖의 행 → users. ACCEPTED가 아니면 아무것도 바꾸지 않는다.
 - **결과 불명의 판정:** `outcomeUnknown`은 만료된 명령 하나가 아니라 그 작업의 모든 쓰기를 [03의 기준](03-task-approval.md#반영-여부를-모르는-쓰기-130-후보-q15)으로 판정한 값이다. 서버가 전달 기록과 폰의 결과 원문으로 판정하며, 모델이나 앱이 정하지 않는다. 사용자의 확인은 `answerOutcome`으로만 반영한다. `resumeFromApp`은 재개하는 순간 다시 판정해 그사이 온 늦은 결과를 반영한다.
 - **confirmOutcome:** [03의 반영 확인](03-task-approval.md#반영-확인-130-후보-q15)에서 정한 근거로 반영을 확인했거나, 늦은 결과로 [제출하지 않았음이 입증되고](02-browser.md#시작-기록과-미실행의-근거-130-후보-q15) 반영 여부를 모르는 다른 쓰기가 없을 때만 호출한다. 상태와 저장한 최초 응답은 바꾸지 않는다.
-- **answerOutcome:** 카드가 서버가 만든 확인 카드일 때만 `answer()` 대신 부른다. 어떤 카드인지는 `task_messages.payload`의 서버 내부 값으로 안다. 루프를 등록하지 않고 쓰기도 만들지 않는다. 다시 판정해 불명 쓰기가 없으면 아무것도 끝내지 않고 기존 `answer()`로 처리한다. `AWAITING_INPUT → COMPLETED`는 현행 전이표에 없으므로 [변경 후보](03-task-approval.md#상태-전이표-변경-후보)가 승인된 뒤에만 구현한다.
+- **answerOutcome:** 카드가 서버가 만든 확인 카드일 때만 `answer()` 대신 부른다. 어떤 카드인지는 카드를 저장할 때 `task_messages.payload`에 남긴 서버 내부 값으로만 알며, 답의 선택지나 글로 정하지 않는다. 모델의 카드에 온 답은 쓰기를 다시 판정하지 않고 기존 `answer()`로 처리하며(PLANNING), 표시와 명령 기록, 이미 쓰인 승인은 그 답으로 바뀌지 않는다. `answerOutcome`은 루프를 등록하지 않고 쓰기도 만들지 않는다. 다시 판정해 불명 쓰기가 없으면 아무것도 끝내지 않고 기존 `answer()`로 처리한다. `AWAITING_INPUT → COMPLETED`는 현행 전이표에 없으므로 [변경 후보](03-task-approval.md#상태-전이표-변경-후보)가 승인된 뒤에만 구현한다.
 - **확인용 READ 만들기:** 취소된 작업의 READ는 미리 만들어 두지 않는다. 지정 기기의 claim을 처리하는 트랜잭션에서 [조건](02-browser.md#취소한-뒤-확인용-읽기-130-후보-q14)을 확인하고 만들어 바로 전달한 것으로 저장한다. 작업 행을 잠그므로 claim이 겹쳐도 하나만 만들어진다. 확인용이라는 표시는 명령의 `payload`(JSON)에 서버 내부 값으로 넣으면 새 컬럼이 필요 없다. 앱에 보내는 필드는 늘리지 않는다.
 - **허용 해제 이력:** `site_permissions.allowed_at`은 실제로 다시 허용할 때만 바뀐다. 허용이 유효하고 `allowed_at`이 쓰기를 전달한 시각보다 늦지 않으면 그사이 해제한 적이 없는 것이다. 새 컬럼은 필요 없다.
 - **확인용 READ의 결과:** 끝난 작업이면 결과를 저장하는 트랜잭션에서 받은 화면을 바로 판정하고, `confirmOutcome`과 TEXT까지 함께 커밋한다. 화면은 저장하지 않으며 루프를 등록하지 않는다. 병합된 `saveResult`는 끝난 작업의 화면을 저장하지 않은 채 DB에서 다시 읽으므로 지금은 판정할 수 없다. 41이 고친다.
@@ -75,19 +75,27 @@ EventOutcome answerOutcome(long taskId, long messageId, String optionId);
 - **기존 `resume()`의 조건은 넓히지 않는다.** 모든 명령 결과가 이 메서드를 부르므로, 넓히면 늦은 결과가 AWAITING_APP을 깨운다.
 - **만료 한 건의 처리:** 41은 작업마다 트랜잭션 하나로 작업 잠금 → 명령 다시 읽기 → `timeout(id, errorCode, completedAt)` → `awaitApp` → 알림 요청을 함께 커밋한다. `timeout`은 PENDING/SENT이고 기한이 지난 명령만 바꾸며, 바꾼 행이 없으면 아무것도 하지 않는다. 다음 입력 명령을 발행할 때 tasks.version이 오르지 않으므로 version만 비교해 판단하지 않는다.
 - **늦은 결과와 history:** TIMEOUT이 된 명령은 completedAt과 errorCode가 있으므로 `CommandHistory`에 실패한 단계로 나온다. errorCode만 전달하고 늦은 화면은 `LoopInput.history`에 넣지 않는다. 병합된 `CommandHistory`는 저장된 화면을 그대로 넣으므로, 41이 completedAt을 저장하기 전에 TIMEOUT의 화면을 빼야 한다.
-- **만료의 뜻(A 담당):** COMMAND_EXPIRED를 받으면 실행하지 않았다고 단정하지 말고 화면을 다시 읽도록 A가 AgentLoop의 지시문에 적는다. B는 코드만 전달한다.
+- **다시 전달된 뒤 실패한 제출의 history (A 제안(2027-01-02), HEDGEV2-71):** P2를 켰을 때 제출됐을 수 있는 쓰기 CLICK의 실패는 `CommandHistory`가 RESULT_UNKNOWN으로 바꿔 `LoopInput.history`에 넣는다. 저장한 errorCode는 바꾸지 않는다. 그 밖의 코드는 그대로 준다([03의 규칙](03-task-approval.md#반영-여부를-모르는-쓰기-130-후보-q15)). A는 지시문을 따로 고치며, 둘 다 중복 제출을 막는 수단이 아니다.
+- **전달 횟수(41):** 병합된 `markSent`는 처음 전달한 시각(`sent_at`)만 남긴다. 41이 전달을 기록하는 같은 UPDATE에서 횟수를 올린다. 저장할 곳은 `browser_commands`의 새 컬럼이 우선 후보다. `payload`는 만든 뒤 바꾸지 않는 값이어서 쓰지 않는다. 컬럼의 이름과 migration 번호는 정하지 않았다. 횟수가 없는 옛 명령은 근거가 없는 것으로 본다. 승인을 다시 쓰는 규칙(40)과 같은 배포에 넣는다.
+  - **값의 뜻 (C 제안, B 수용):** 값이 없으면(NULL) 횟수를 확인할 수 없음, 0은 전달한 적 없음, 1은 한 번 전달, 2 이상은 다시 전달한 적이 있음이다. NULL을 0이나 1로 읽지 않는다.
+  - **NULL 허용, 기본값 없음:** 컬럼을 더할 때 이미 있던 행은 NULL로 남긴다. 기본값을 0으로 두면 이미 전달한 옛 명령이 "전달한 적 없음"으로 판정된다. 새 명령은 만드는 코드가 0을 직접 넣는다.
+  - **올리는 방법 (B 제안):** 전달을 기록하는 UPDATE 하나가 상태, `sent_at`, 횟수를 함께 바꾼다. 셋은 함께 커밋되거나 함께 rollback되고, rollback된 전달은 횟수에도 전달 기록에도 남지 않는다. 명령은 그 커밋이 끝난 뒤에 폰으로 나간다(병합된 claim의 순서 그대로). NULL인 행은 다시 전달해도 NULL로 둔다. 0으로 보고 올리면 앞서 전달한 옛 명령이 한 번만 전달한 것처럼 보인다.
+  - **P2 후보와의 관계 (A 동의, 2027-01-02):** 횟수는 승인을 다시 쓰는 규칙과 함께 [근거 없이 실패한 CLICK의 판정](03-task-approval.md#반영-여부를-모르는-쓰기-130-후보-q15)에도 쓴다. 횟수를 저장하지 않고 P2만 넣으면 한 번 전달한 CLICK의 실패도 모두 확인을 기다리게 된다. 저장할 곳과 컬럼 이름, migration 번호는 HEDGEV2-71에서 정하고 이 계약에서는 정하지 않는다.
+  - **판정:** [미실행의 근거](02-browser.md#시작-기록과-미실행의-근거-130-후보-q15)가 되는 값은 1뿐이다. 0인 명령에는 폰의 결과가 있을 수 없고, 전달한 기록이 없다는 것이 근거다. NULL과 2 이상은 근거가 아니다. NULL인 명령을 전달했는지는 기존 전달 기록(`sent_at`)으로 안다.
+- **만료의 뜻(A 담당):** COMMAND_EXPIRED를 받으면 실행하지 않았다고 단정하지 말고 화면을 다시 읽도록 A가 HEDGEV2-41에 맞춰 AgentLoop의 지시문에 적는다. B는 코드만 전달한다.
 - **늦은 워커:** 모델을 호출하는 동안 만료되면 tasks.version이 올라 있으므로 워커의 결과를 버린다.
-- **정체 방지:** 결과 불명으로 멈춘 PLANNING/EXECUTING 작업에 미완료 명령, 큐, 기한이 모두 없으면 영원히 남는다. 그래서 41은 서버가 만든 QUESTION 카드로 AWAITING_INPUT(24시간)에 보낸다. 결과를 아직 기다리는 쓰기(SENT이고 기한 전)가 있으면 묻지 않는다. 답이 오면 `answerOutcome`이 끝내고, 답이 없으면 24시간 뒤 EXPIRED가 된다. 새 상태는 만들지 않는다. 병합된 `TaskRunService`는 이때 상태를 그대로 두고 큐도 등록하지 않으므로, 41이 병합되기 전에는 작업이 멈춰 있다.
+- **정체 방지:** 결과 불명으로 멈춘 PLANNING/EXECUTING 작업에 미완료 명령, 큐, 기한이 모두 없으면 영원히 남는다. 그래서 41은 서버가 만든 QUESTION 카드로 AWAITING_INPUT(24시간)에 보낸다. 불명 쓰기가 INPUT뿐이면 카드를 만들지 않고 FAILED로 끝내며 TEXT로 안내한다([03](03-task-approval.md#사용자-확인으로-종료-130-후보-q15). A 제안, D 동의). 결과를 아직 기다리는 쓰기(SENT이고 기한 전)가 있으면 묻지 않는다. 답이 오면 `answerOutcome`이 끝내고, 답이 없으면 24시간 뒤 EXPIRED가 된다. 새 상태는 만들지 않는다. 병합된 `TaskRunService`는 이때 상태를 그대로 두고 큐도 등록하지 않으므로, 41이 병합되기 전에는 작업이 멈춰 있다.
+- **모델의 QUESTION 바꾸기(A 제안, D 동의):** 루프가 QUESTION을 돌려줬을 때 그 작업에 반영 여부를 모르는 쓰기가 있거나, 실패했지만 미실행의 근거가 없어 표시가 유지되고 있으면 41이 모델의 카드 대신 서버의 확인 카드를 저장한다([03의 규칙](03-task-approval.md#사용자-확인으로-종료-130-후보-q15)). 어느 카드를 저장했는지를 카드와 함께 남기고, 답을 받을 때는 그 값으로 `answer()`와 `answerOutcome` 중 하나를 고른다. 병합된 `TaskRunService`는 모델의 QUESTION을 그대로 보여 주므로 41이 고친다. A는 지시문과 가짜 LLM을 41에 맞춰 고친다.
 
 ### 구현 순서와 파일 소유권 계획
 
-구현할 때의 계획이다. HEDGEV2-18과 64는 develop에 병합됐다. 남은 선행 병합은 **20 → 22-R2** 순서이며 그 뒤에 시작한다. 27은 1.3.0을 기다리지 않는다([Q16](open-questions.md#q16-결과를-확인하는-동안의-사이트-허용-해제)).
+구현할 때의 계획이다. HEDGEV2-18, 20, 64는 develop에 병합됐다. 남은 선행 병합은 **HEDGEV2-22**이며(병합 전, PR을 아직 올리지 않음) 그 뒤에 시작한다. 27은 1.3.0을 기다리지 않는다([Q16](open-questions.md#q16-결과를-확인하는-동안의-사이트-허용-해제)).
 
 | 라인 | 순서 | 시작 조건 |
 |---|---|---|
-| 1 | 40 공통 상태 전이 → 41 만료·복구 | 20, 22-R2 병합. 전이표 변경 후보의 승인 |
-| 2 | 42 브리핑 스케줄러 | 20 병합. 브리핑의 루프 시작 입력을 A가 정함 |
-| 3 | 43 푸시 | 포트 이름과 필드의 합의. 기기 조회 메서드를 A가 추가 |
+| 1 | 40 공통 상태 전이 → 41 만료·복구 | 22 병합. 전이표 변경 후보의 승인 |
+| 2 | 42 브리핑 스케줄러 | A의 브리핑 전용 메서드(HEDGEV2-37)와 설정을 바꾼 시각의 컬럼. `새 내용`의 타입(HEDGEV2-47, A·C) |
+| 3 | 43 푸시 | 포트 이름과 필드의 합의. A가 `DeviceRepository`에 기기 조회와 토큰을 비우는 메서드를 추가 |
 
 | 티켓 | 파일 |
 |---|---|
@@ -95,11 +103,11 @@ EventOutcome answerOutcome(long taskId, long messageId, String optionId);
 | 41 | `BrowserCommand`, `BrowserCommandRepository`, `CommandExpiryService`, `CommandRecoveryService`, `TaskRunService`, `CommandHistory`, `DeliveryGuard`, `BrowserCommandService`의 claim과 결과 저장, 20의 `TaskExpiryService`에 AWAITING_APP을 더하는 부분 |
 | 42 | briefing 패키지, `TaskType`, `TaskSource` |
 | 43 | notification 패키지, `TaskNotificationPort` |
-| 조율 | `QueueJobs`는 통합 담당, `DeviceRepository`는 A, receipt의 `CommandType`은 22가 병합된 뒤 |
+| 조율 | `QueueJobs`는 통합 담당, `DeviceRepository`와 `User`의 설정을 바꾼 시각 컬럼은 A, receipt의 `CommandType`은 22가 병합된 뒤 |
 
 - 40이 메서드의 이름과 뜻을 먼저 병합하고 41은 호출만 한다. 41은 `TaskStateService`를 고치지 않는다.
 - 41과 42는 43의 `TaskNotificationPort`를 상태를 바꾸는 트랜잭션 안에서 부르고, 외부 발송은 43의 워커가 트랜잭션 밖에서 한다. 43보다 먼저 병합하면 아무것도 보내지 않는 구현을 둔다.
 - **겹치는 파일:** `TaskRepository`(40, 41, 42), `QueueJobs`(41, 42, 43), `BrowserCommandService`(41, 27의 뒤 후속 티켓).
-- **migration 번호:** 22-R2의 `response_body`, 42의 설정 변경 시각, 43의 알림 기록(필요할 때)이 같은 번호를 쓸 수 있다. 번호는 병합 직전에 통합 담당이 정하고, 이 계약에서는 정하지 않는다.
+- **migration 번호:** 22의 `response_body`, A가 올릴 설정 변경 시각, 41의 전달 횟수, 43의 알림 기록(필요할 때)이 같은 번호를 쓸 수 있다. develop에는 V1, V2만 있고 22는 V3을 쓰겠다고 요청했으나 답을 받지 못했다. 번호는 병합 직전에 통합 담당이 정하고, 이 계약에서는 정하지 않는다.
 
 관련 테스트: HEDGEV2-12/13/16: 도구·fake loop·20회 제한; -17/18/19: commit rollback, 동시 enqueue/claim, stale version, 루프 반환, 승인값만 사용, worker 재시작.
