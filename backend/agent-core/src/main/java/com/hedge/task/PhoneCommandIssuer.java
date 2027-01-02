@@ -1,6 +1,7 @@
 package com.hedge.task;
 
 import com.hedge.agent.tool.ToolCall;
+import java.util.Optional;
 
 /**
  * 폰에서 실행할 도구 호출을 명령으로 저장. 구현은 com.hedge.browser.command에 있음.
@@ -13,4 +14,9 @@ public interface PhoneCommandIssuer {
 
     // call은 ActCall이거나 url이 없는 ReadCall. INPUT은 칸마다 명령 하나로 나눠 차례로 발행
     void issue(TaskRef task, ToolCall call);
+
+    // 허용한 사이트에서 열려던 주소. card는 대화의 마지막 카드이고, 그 뒤에 명령을 만들었거나 거절한 기록이 있으면 빈 값
+    default Optional<String> findAllowedUrl(long taskId, Card card) {
+        return Optional.empty();
+    }
 }

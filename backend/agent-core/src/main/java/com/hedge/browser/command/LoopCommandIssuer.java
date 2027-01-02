@@ -38,7 +38,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 class LoopCommandIssuer implements PhoneCommandIssuer {
 
-    static final String CARD_URL = "url"; // 허용 카드의 서버 내부용 항목. 열려던 주소
+    // 허용 카드의 서버 내부용 항목. 열려던 주소와 카드를 만들 때의 마지막 명령 번호
+    static final String CARD_URL = "url";
+    private static final String CARD_LAST_COMMAND_NO = "lastCommandNo";
 
     private final BrowserCommandService commandService;
     private final BrowserCommandRepository commandRepository;
@@ -55,6 +57,13 @@ class LoopCommandIssuer implements PhoneCommandIssuer {
             case ActCall act -> act(task, act);
             default -> throw new IllegalArgumentException("폰에서 실행하는 도구가 아닙니다.");
         }
+    }
+
+    // 시각으로 비교하면 카드를 만든 워커와 결과를 받은 API의 시계가 다를 때 이미 연 주소를 다시 열 수 있음
+    @Override
+    public Optional<String> findAllowedUrl(long taskId, Card card) {
+        return Integer.valueOf(commandRepository.findLastCommandNo(taskId)).equals(card.payload().get(CARD_LAST_COMMAND_NO))
+            ? Optional.of((String) card.payload().get(CARD_URL)) : Optional.empty();
     }
 
     private void act(TaskRef task, ActCall call) {
@@ -85,11 +94,12 @@ class LoopCommandIssuer implements PhoneCommandIssuer {
         }
     }
 
-    // 허용하면 루프가 같은 기록으로 다시 실행돼 주소를 다시 열고, 거절하면 이 주소를 열지 못한 것으로 기록함
+    // 허용하면 다음 실행이 모델을 부르지 않고 카드의 주소를 열고, 거절하면 이 주소를 열지 못한 것으로 기록함
     private void askPermission(TaskRef task, SitePermissionCard card, String url) {
         EventOutcome outcome = taskStateService.askUser(task.taskId(), task.version(), new Card(
             MessageType.SITE_PERMISSION, card.content(),
-            Map.of("siteOrigin", card.siteOrigin(), "options", card.options(), CARD_URL, url)));
+            Map.of("siteOrigin", card.siteOrigin(), "options", card.options(), CARD_URL, url,
+                CARD_LAST_COMMAND_NO, commandRepository.findLastCommandNo(task.taskId()))));
         if (outcome != EventOutcome.ACCEPTED) {
             throw new IllegalStateException("Permission card not saved: " + outcome);
         }

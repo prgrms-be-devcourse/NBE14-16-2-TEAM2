@@ -74,6 +74,10 @@ public class ChatAgentLoop implements AgentLoop {
 
     @Override
     public LoopResult run(LoopInput input) {
+        // 모델에 다시 물으면 다시 검색해 다른 사이트를 고를 수 있음
+        if (input.allowedUrl() != null) {
+            return new RunOnPhone(ActCall.open(input.allowedUrl()));
+        }
         List<Message> messages = new ArrayList<>(
             List.of(new SystemMessage(SYSTEM_PROMPT), new UserMessage(input.request())));
         for (ToolStep step : input.history()) {

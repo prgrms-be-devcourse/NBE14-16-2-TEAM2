@@ -258,19 +258,21 @@ class ChatAgentLoopTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "hong@example.com 모임", "010-1234-5678 모임", "01012345678", "900101-1234567", "1234 5678 1234 5678 결제"
+        "hong@example.com 모임", "010-1234-5678 모임", "01012345678", "+82 10-1234-5678",
+        "900101-1234567", "9001011234567", "900101 1234567", "900101 - 1234567",
+        "1234 5678 1234 5678 결제", "1234567812345678", "1234.5678.1234.5678", "1234-5678-1234-5678"
     })
     @DisplayName("모델이 검색어에 연락처나 번호를 넣으면 보내지 않고, 빼고 다시 찾게 함")
     void neverSendsPersonalData(String query) {
         searchResult = ToolResult.success(new SearchResults(List.of()));
         ScriptedModel model = new ScriptedModel(
             tool("search", "{\"query\":\"" + query + "\"}"),
-            tool("search", "{\"query\":\"2027-01-15 종로구 배드민턴 02-120\"}"), text("찾지 못했어요"));
+            tool("search", "{\"query\":\"2027-01-15 종로구 02-120 책 9788966262281\"}"), text("찾지 못했어요"));
 
         run(model);
 
         assertThat(model.lastToolResponse(1)).contains("INVALID_INPUT").doesNotContain(query);
-        assertThat(searched).containsExactly("2027-01-15 종로구 배드민턴 02-120");
+        assertThat(searched).containsExactly("2027-01-15 종로구 02-120 책 9788966262281");
     }
 
     @Test
@@ -287,6 +289,15 @@ class ChatAgentLoopTest {
         assertThat(searched).hasSize(3).containsOnly("백엔드 모임을 검색해서 신청해 줘");
     }
 
+    @Test
+    @DisplayName("방금 허용한 주소는 모델을 부르지 않고 바로 엶")
+    void opensAllowedUrlWithoutModel() {
+        ScriptedModel model = new ScriptedModel();
+
+        assertThat(loop(model).run(new LoopInput(1L, "부탁해", history, URL))).isEqualTo(new RunOnPhone(ActCall.open(URL)));
+        assertThat(model.prompts).isEmpty();
+    }
+
     private void approvedAndFilled() {
         finish(ActCall.open(URL), FORM);
         reply(((AskUser) runFake("신청해 줘. 이름: 김민수, 참가 분야: 모바일")).call(), UserReply.Type.APPROVED, null);
@@ -294,11 +305,11 @@ class ChatAgentLoopTest {
     }
 
     private LoopResult runFake(String request) {
-        return loop(new FakeChatModel()).run(new LoopInput(1L, request, history));
+        return loop(new FakeChatModel()).run(new LoopInput(1L, request, history, null));
     }
 
     private LoopResult run(ChatModel model) {
-        return loop(model).run(new LoopInput(1L, "부탁해", history));
+        return loop(model).run(new LoopInput(1L, "부탁해", history, null));
     }
 
     private ChatAgentLoop loop(ChatModel model) {
