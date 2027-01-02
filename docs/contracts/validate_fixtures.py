@@ -182,6 +182,11 @@ def is_used_up(write, guarantee=True):
         return write["sent"]
     return status in {"SENT", "TIMEOUT"} or (status == "DONE" and (write["type"] == "CLICK" or write.get("stoppedMidway", False)))
 
+# INPUT exception (B proposed, C and D agreed on 2027-01-01, A not answered). It is not turned on before P2 (B proposed, C agreed on 2027-01-02, A not answered). Whatever the delivery count, a field that failed on time with one of these
+# two codes may be filled again under the same approval, once the screen was read again and matches the approved one. A submit never gets this.
+def may_refill(write, same_screen):
+    return same_screen and write["type"] == "INPUT" and write["status"] == "FAILED" and write["errorCode"] in {"ELEMENT_NOT_FOUND", "PAGE_LOAD_FAILED"}
+
 def expected_resume(case):
     def answer(http, code=None, status=None, unknown=None, queued=0):
         body = {"taskId": 35, "status": status, "reconciliationRequired": unknown} if status else None
@@ -449,11 +454,17 @@ def expected_send(case, request):
             and (request["kind"] != "BRIEFING_READY" or case["settingEnabled"])}
 
 
+# The INPUT exception is never on while P2 is off (B proposed, C agreed on 2027-01-02, A not answered), nor while the server cannot check every condition of it.
+# "rereadChecked": whether the server makes sure the screen was read again after the failure. Neither develop nor the server candidate does (HEDGEV2-40).
+# This judges the settings only. Whether develop's present reuse stays until P2 is undecided and is not a case here.
+def expected_rollout(case):
+    return {"allowed": not case["fieldException"] or (case["p2"] and case.get("rereadChecked", True))}
+
 # Replays events in order, so rules that depend on earlier commands are checked together. "t" is seconds.
 def run_sequence(case, types):
     guarantee, commands = case["startedGuarantee"], {}
     counted = True  # every sequence counts its own CLAIM events
-    task = {"status": "EXECUTING", "flag": False, "waitUntil": None, "allowed": True, "allowedAt": -1, "otherTaskAt": None, "cancel": None, "recorded": {}}
+    task = {"status": "EXECUTING", "flag": False, "waitUntil": None, "allowed": True, "allowedAt": -1, "otherTaskAt": None, "cancel": None, "recorded": {}, "sameScreen": False}
 
     def writes():
         followed = {c["continues"] for c in commands.values()}
@@ -480,9 +491,11 @@ def run_sequence(case, types):
         type, is_write = types[e["id"]]
         if is_write:
             allowed = task["status"] in {"APPROVED", "EXECUTING"} and not task["flag"]
-            followed = [w for w in writes() if w["id"] != e.get("continues")]
+            followed = [w for w in writes() if w["id"] != e.get("continues") and not w.get("replaced")]
             before = [w for w in writes() if w["id"] == e.get("continues")]
-            allowed = allowed and not any(is_used_up(w, guarantee) for w in followed) and all(w["status"] == "DONE" for w in before)
+            # A submit that failed without evidence keeps the exception out even while the flag is off (C)
+            reread = task["sameScreen"] and not any(w["type"] == "CLICK" and judge_write(w, guarantee) != "SETTLED" for w in writes())
+            allowed = allowed and not any(is_used_up(w, guarantee) and not may_refill(w, reread) for w in followed) and all(w["status"] == "DONE" for w in before)
         else:
             allowed = task["status"] in RUNNING
         if allowed:
@@ -524,6 +537,10 @@ def run_sequence(case, types):
         late = command["status"] != "SENT" or t >= command["expiresAt"]
         if not late:
             command.update(status=e["status"], errorCode=e["errorCode"])
+            if e["status"] == "FAILED":
+                task["sameScreen"] = False  # Only a read after the failure counts
+            elif command["type"] == "READ":
+                task["sameScreen"] = e.get("sameScreen", False)  # The server's own comparison with the approved screen. Not compared means not the same
         unresolved = [c for c in commands.values() if c["isWrite"] and judge_write(c, guarantee) != "SETTLED"]
         verdict = None if late else e.get("verdict")  # A late screen never clears the flag
         if verdict == "APPLIED" and len(unresolved) == 1 and unresolved[0]["type"] == "CLICK":
@@ -618,7 +635,7 @@ def run_sequence(case, types):
              "EXPIRE_WAIT": end_wait, "ASK_USER": ask, "ANSWER": reply, "REVOKE": revoke, "ALLOW": allow, "OTHER_TASK_COMMAND": other_task}
     for old in case.get("history", []):
         add(old["id"], *types[old["id"]], old["t"], sent=True, sentAt=old["t"], result=old["result"],
-            **(old["result"] or {"status": "SENT", "errorCode": None}))
+            **(old["result"] or {"status": "SENT", "errorCode": None}), **{k: old[k] for k in ("deliveries", "replaced") if k in old})  # replaced: a write of an earlier approval
     last = 0
     for e in case["events"]:
         require(e["t"] >= last, "Events are in time order")
@@ -643,6 +660,7 @@ def validate_sprint2(data):
         "typedAnswers": expected_typed_answer,
         "activeTasks": expected_active_task,
         "sequences": lambda c: run_sequence(c, {n: (x["type"], x["isWrite"]) for n, x in commands.items()}),
+        "fieldExceptionRollout": expected_rollout,
         "phoneStarts": expected_phone_start,
         "executionBudget": expected_execution_budget,
         "timeouts": lambda c: expected_timeout(c, commands[c["commandId"]]),
@@ -925,7 +943,8 @@ def check_rejects_corrupt_examples(data):
         ("unflagged field failure ends after a read", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["expected"].update(taskStatus="FAILED")),
         ("unflagged field failure asks after a read", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["expected"].update(taskStatus="AWAITING_INPUT", reconciliationRequired=True)),
         ("unflagged field failure raises the flag after a read", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["expected"].update(reconciliationRequired=True)),
-        ("read brings back the used-up approval", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["events"][7].pop("expect")),
+        ("reread field failure still needs a new approval", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["events"][7].update(expect={"issued": False})),
+        ("field approval comes back without comparing the screen", lambda x: find_case(x, "READ_AFTER_REDELIVERED_FIELD_FAILURE_GOES_ON")["events"][6].pop("sameScreen")),
         ("read after a proven field failure ends the task", lambda x: find_case(x, "READ_AFTER_FIRST_DELIVERY_FIELD_FAILURE_GOES_ON")["expected"].update(taskStatus="FAILED")),
         ("read after a proven field failure uses up approval", lambda x: find_case(x, "READ_AFTER_FIRST_DELIVERY_FIELD_FAILURE_GOES_ON")["events"][-1].update(expect={"issued": False})),
         ("read after a proven submit failure asks", lambda x: find_case(x, "READ_AFTER_FIRST_DELIVERY_FAILURE_GOES_ON")["expected"].update(taskStatus="AWAITING_INPUT", reconciliationRequired=True)),
@@ -934,6 +953,18 @@ def check_rejects_corrupt_examples(data):
         ("held submit failure goes on after a read", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ")["expected"].update(taskStatus="EXECUTING")),
         ("held submit failure ends without a card after a read", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ")["expected"].update(taskStatus="FAILED", reconciliationRequired=False)),
         ("write beside the card after a read", lambda x: find_case(x, "HELD_UNPROVEN_FAILURE_ASKS_AFTER_AN_UNKNOWN_READ")["events"][-1].pop("expect")),
+        ("submit after the refilled field is refused", lambda x: find_case(x, "REFILLED_FIELD_LETS_THE_SAME_APPROVAL_SUBMIT")["events"][10].update(expect={"issued": False})),
+        ("refill of unknown count is refused", lambda x: find_case(x, "UNKNOWN_COUNT_FIELD_FAILURE_REUSES_THE_APPROVAL_AFTER_A_REREAD")["events"][6].update(expect={"issued": False})),
+        ("refill without a reread", lambda x: find_case(x, "FIELD_FAILURE_WITHOUT_A_REREAD_NEEDS_NEW_APPROVAL")["events"][4].update(expect={"issued": True})),
+        ("refill on another screen", lambda x: find_case(x, "FIELD_FAILURE_ON_ANOTHER_SCREEN_NEEDS_NEW_APPROVAL")["events"][7].update(expect={"issued": True})),
+        ("refill after another failure code", lambda x: find_case(x, "FIELD_FAILURE_WITH_ANOTHER_CODE_NEEDS_NEW_APPROVAL")["events"][7].update(expect={"issued": True})),
+        ("refill after a late failure", lambda x: find_case(x, "LATE_FIELD_FAILURE_NEEDS_NEW_APPROVAL")["events"][5].update(expect={"status": "EXECUTING", "reconciliationRequired": False})),
+        ("refill beside an unknown field", lambda x: find_case(x, "UNKNOWN_FIELD_KEEPS_THE_EXCEPTION_OUT")["events"][13].update(expect={"issued": True})),
+        ("field exception used after a submit failure", lambda x: find_case(x, "REDELIVERED_SUBMIT_FAILURE_GETS_NO_FIELD_EXCEPTION")["events"][7].update(expect={"issued": True})),
+        ("field exception used beside an earlier unproven submit", lambda x: find_case(x, "EARLIER_UNPROVEN_SUBMIT_KEEPS_THE_EXCEPTION_OUT")["events"][3].update(expect={"issued": True})),
+        ("field exception is on before P2", lambda x: find_case(x, "FIELD_EXCEPTION_BEFORE_P2_IS_REFUSED")["expected"].update(allowed=True)),
+        ("P2 waits for the field exception", lambda x: find_case(x, "P2_MAY_COME_WITHOUT_THE_FIELD_EXCEPTION")["expected"].update(allowed=False)),
+        ("field exception is on without the reread check", lambda x: find_case(x, "FIELD_EXCEPTION_WITHOUT_THE_REREAD_CHECK_IS_REFUSED")["expected"].update(allowed=True)),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:

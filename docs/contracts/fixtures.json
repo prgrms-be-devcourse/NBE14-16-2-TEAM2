@@ -1306,8 +1306,104 @@
         {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
         {"t": 6, "do": "ISSUE", "id": 506},
         {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
-        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": true}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "REFILLED_FIELD_LETS_THE_SAME_APPROVAL_SUBMIT", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "PAGE_LOAD_FAILED", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": true}},
+        {"t": 10, "do": "CLAIM", "expect": {"delivered": 504}},
+        {"t": 11, "do": "RESULT", "id": 504, "status": "DONE", "errorCode": null, "expect": {"httpStatus": 204}},
+        {"t": 12, "do": "ISSUE", "id": 505, "expect": {"issued": true}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "UNKNOWN_COUNT_FIELD_FAILURE_REUSES_THE_APPROVAL_AFTER_A_REREAD", "startedGuarantee": false, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": true}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "FIELD_FAILURE_WITHOUT_A_REREAD_NEEDS_NEW_APPROVAL", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "FIELD_FAILURE_ON_ANOTHER_SCREEN_NEEDS_NEW_APPROVAL", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": false, "expect": {"httpStatus": 204}},
         {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "FIELD_FAILURE_WITH_ANOTHER_CODE_NEEDS_NEW_APPROVAL", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "SCREEN_CHANGED", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "LATE_FIELD_FAILURE_NEEDS_NEW_APPROVAL", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 31, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 32, "do": "EXPIRE_COMMANDS", "expect": {"expired": {"503": "ELEMENT_NOT_FOUND"}}},
+        {"t": 40, "do": "RESUME", "expect": {"status": "PLANNING", "reconciliationRequired": false}},
+        {"t": 41, "do": "ISSUE", "id": 506},
+        {"t": 42, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 43, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 44, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "PLANNING", "reconciliationRequired": false}},
+      {"case": "UNKNOWN_FIELD_KEEPS_THE_EXCEPTION_OUT", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 503},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 503}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 503}},
+        {"t": 5, "do": "RESULT", "id": 503, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 504, "expect": {"issued": true}},
+        {"t": 10, "do": "CLAIM", "expect": {"delivered": 504}},
+        {"t": 11, "do": "RESULT", "id": 504, "status": "FAILED", "errorCode": "RESULT_UNKNOWN", "expect": {"httpStatus": 204}},
+        {"t": 12, "do": "ISSUE", "id": 502},
+        {"t": 13, "do": "CLAIM", "expect": {"delivered": 502}},
+        {"t": 14, "do": "RESULT", "id": 502, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 15, "do": "ISSUE", "id": 505, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": true}},
+      {"case": "REDELIVERED_SUBMIT_FAILURE_GETS_NO_FIELD_EXCEPTION", "startedGuarantee": true, "events": [
+        {"t": 0, "do": "ISSUE", "id": 505},
+        {"t": 1, "do": "CLAIM", "responseLost": true, "expect": {"delivered": 505}},
+        {"t": 4, "do": "CLAIM", "expect": {"delivered": 505}},
+        {"t": 5, "do": "RESULT", "id": 505, "status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND", "expect": {"httpStatus": 204}},
+        {"t": 6, "do": "ISSUE", "id": 506},
+        {"t": 7, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 8, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 9, "do": "ISSUE", "id": 503, "expect": {"issued": false}}
+      ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
+      {"case": "EARLIER_UNPROVEN_SUBMIT_KEEPS_THE_EXCEPTION_OUT", "startedGuarantee": true, "history": [
+        {"id": 505, "t": 0, "deliveries": 2, "replaced": true, "result": {"status": "FAILED", "errorCode": "SCREEN_CHANGED"}},
+        {"id": 503, "t": 50, "deliveries": 2, "result": {"status": "FAILED", "errorCode": "ELEMENT_NOT_FOUND"}}
+      ], "events": [
+        {"t": 100, "do": "ISSUE", "id": 506},
+        {"t": 101, "do": "CLAIM", "expect": {"delivered": 506}},
+        {"t": 102, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "sameScreen": true, "expect": {"httpStatus": 204}},
+        {"t": 103, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
       ], "expected": {"taskStatus": "EXECUTING", "reconciliationRequired": false}},
       {"case": "READ_AFTER_FIRST_DELIVERY_FAILURE_GOES_ON", "startedGuarantee": true, "events": [
         {"t": 0, "do": "ISSUE", "id": 505},
@@ -1341,6 +1437,13 @@
         {"t": 43, "do": "RESULT", "id": 506, "status": "DONE", "errorCode": null, "verdict": "UNKNOWN", "expect": {"httpStatus": 204}},
         {"t": 44, "do": "ISSUE", "id": 504, "expect": {"issued": false}}
       ], "expected": {"taskStatus": "AWAITING_INPUT", "reconciliationRequired": true}}
+    ],
+    "fieldExceptionRollout": [
+      {"case": "FIELD_EXCEPTION_BEFORE_P2_IS_REFUSED", "p2": false, "fieldException": true, "expected": {"allowed": false}},
+      {"case": "P2_MAY_COME_WITHOUT_THE_FIELD_EXCEPTION", "p2": true, "fieldException": false, "expected": {"allowed": true}},
+      {"case": "FIELD_EXCEPTION_WITH_P2", "p2": true, "fieldException": true, "expected": {"allowed": true}},
+      {"case": "BOTH_ARE_OFF", "p2": false, "fieldException": false, "expected": {"allowed": true}},
+      {"case": "FIELD_EXCEPTION_WITHOUT_THE_REREAD_CHECK_IS_REFUSED", "p2": true, "fieldException": true, "rereadChecked": false, "expected": {"allowed": false}}
     ],
     "phoneStarts": [
       {"case": "FIRST_DELIVERY_STARTS", "isWrite": true, "record": "NONE", "remaining": "ENOUGH", "canSaveStarted": true, "expected": {"execute": true, "report": null}},
