@@ -97,6 +97,41 @@ C의 실행 진입점은 `executeCommand(command: Command): Promise<CommandResul
 
 RESULT의 DONE은 명령 수행 성공이지 task 완료가 아니다.
 
+### 다른 사이트로 넘어갔을 때 (후보, Q22)
+
+[Q22](open-questions.md#q22-허용한-사이트가-다른-주소로-넘길-때)를 결정하기 전에는 구현하지 않는다. 쓰기가 아닌 OPEN과 링크 CLICK에만 적용하고, 쓰기의 결과 처리는 바꾸지 않는다. 여기서 SITE_NOT_ALLOWED는 그 명령 하나의 실패이며 작업을 끝내지 않는다.
+
+**앱(D).** 넘어간 주소는 페이지에 묻지 않고 WebView가 알려 준 현재 주소로 판단한다. 실행 스크립트는 페이지 안에서 돌아 페이지가 답을 꾸밀 수 있기 때문이다.
+
+1. 읽기 명령에서는 C를 부를 때마다 먼저 WebView의 주소가 이 명령의 화면 것인지 확인한다. 아래 중 하나라도 확실하지 않으면 C를 부르지 않고 PAGE_LOAD_FAILED, screen=null로 답한다. 이때 주소는 보내지 않는다.
+   - 이 작업이 연 페이지다.
+   - OPEN이면 이 명령이 연 페이지가 열리기 시작했다. 그 전의 주소는 앞 페이지의 것일 수 있다.
+   - 요청했거나 여는 중인 이동이 없고 화면이 멈췄다.
+2. 확실하면 WebView의 현재 origin을 명령의 siteOrigin과 비교한다. 다르면 C를 부르지 않고 SITE_NOT_ALLOWED로 답한다. OPEN으로 페이지를 열었거나 링크를 누른 뒤였으면 `screen.url`에 WebView의 현재 origin만 넣고 `title`과 `text`는 null, `truncated`와 `hasPasswordField`는 false, `items`와 `submissionTargets`는 []로 보낸다. origin이 http나 https가 아니거나 주소를 확인할 수 없으면 screen=null. READ와 SCROLL, 링크를 누르기 전의 CLICK도 screen=null.
+3. 읽기 명령에서 C의 답은 아래를 모두 만족할 때만 받는다. 아니면 버리고, 답이 오지 않은 것과 같이 PAGE_LOAD_FAILED로 답한다.
+   - commandId가 맞다.
+   - WebView가 알려 준 메시지의 origin이 siteOrigin과 같다.
+   - C를 부른 뒤 새 페이지가 열리기 시작하지 않았다. 링크 CLICK과 이어서 실행하는 READ는 commandId가 같아 commandId만으로는 늦은 답을 구분할 수 없다. 링크 CLICK의 답을 기다리다 새 페이지가 열리면 지금처럼 누른 것으로 보고 이어서 읽는다.
+4. 메시지의 origin은 답을 버리는 데만 쓰고 넘어간 주소로 보내지 않는다. 구형 WebView에서는 메시지를 보낸 쪽이 아니라 페이지의 주소가 들어와 보낸 쪽을 확인할 수 없기 때문이다. origin이 같아도 화면의 글은 지금처럼 믿지 않는 자료로 다룬다.
+5. 쓰기는 지금과 같다. C가 실행 직전에 SITE_NOT_ALLOWED로 거절하면 screen=null이고, 누른 뒤 다른 사이트로 넘어갔으면 RESULT_UNKNOWN이다.
+
+**서버(B).** `screen.url`이 명령의 siteOrigin과 다를 때 아래처럼 처리한다.
+
+| 넘어간 사이트 | B의 처리 |
+|---|---|
+| 서버가 차단함 | 카드와 READ를 만들지 않음 |
+| 이미 허용함 | 그 사이트를 siteOrigin으로 하는 READ를 만듦 |
+| 허용하지 않음 | 그 사이트의 SITE_PERMISSION 카드를 보냄. ALLOW면 위와 같은 READ를 만들고, DENY면 그 READ를 SITE_NOT_ALLOWED로 거절한 것으로 기록함 |
+
+- 새 사이트는 기존 사이트의 허용을 물려받지 않는다.
+- 반영 여부를 모르는 쓰기가 있는 작업에는 적용하지 않는다. 카드와 READ를 만들지 않고 기존 확인 절차를 따른다. 카드를 보낼 때와 READ를 만들 때 모두 확인하며, 아래 중 하나라도 맞으면 있는 것으로 본다.
+  - reconciliationRequired=true
+  - 전달한 쓰기 중 명령 기록으로 [반영을 확인했거나 제출하지 않았다고 판정](03-task-approval.md#반영-여부를-모르는-쓰기-130-후보-q15)할 수 없는 것이 있음. 표시가 false여도 해당하며, 다시 전달된 뒤 실패한 CLICK처럼 미실행의 근거가 없는 실패를 포함한다.
+- 이 READ는 새 commandId와 새 기한을 쓰는 일반 읽기 명령이다. 권한·기한 확인을 똑같이 거친다. 쓰기의 반영 확인으로 쓰지 않으며, 확인 필요 표시나 승인 차단을 해제하지 않고 기존 승인을 새 사이트에 쓰지 않는다.
+- 이 READ는 이동 한 번에 최대 한 번 만든다. READ가 SITE_NOT_ALLOWED로 실패해도 카드나 READ를 다시 만들지 않는다.
+- 기다리는 동안 페이지가 닫혔으면 D는 PAGE_LOAD_FAILED로 답한다. 원래 주소를 다시 열지는 Q22에서 확인 중이다.
+- FAILED와 SITE_NOT_ALLOWED인 결과의 `screen.url`을 서버가 해석하지 못하면 screen=null인 실패로 저장한다. 그 밖의 잘못된 입력은 지금처럼 400이다.
+
 ## 만료·중복·취소 (D04)
 
 명령은 생성+30초 만료 고정. B의 시계 권위와 앱의 안전 기한을 모두 검증한다. 앱 시각을 신뢰할 수 없으면 실행 금지. 만료된 명령은 기존 README 9번 기록 없음 규칙과 달리 **절대 다시 실행하지 않는다**. 새 계획으로 다시 승인받아야 한다.

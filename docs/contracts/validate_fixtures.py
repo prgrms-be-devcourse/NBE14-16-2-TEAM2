@@ -3,6 +3,8 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import json
 import copy
+import re
+from urllib.parse import urlsplit
 
 def require(condition, description):
     if not condition:
@@ -605,6 +607,63 @@ def validate_sprint2(data):
     require(is_push_data(cases["pushData"]["valid"]), "Push data has only taskId")
     require(not any(is_push_data(x) for x in cases["pushData"]["invalid"]), "Push data leaks")
 
+# 후보(Q22). 서버가 해석하는 주소. 실제 규칙은 SiteOrigin.java가 더 엄격함
+SERVER_ORIGIN = re.compile(r"https?://[a-z0-9.-]+(:[0-9]+)?")
+
+def web_origin(url):
+    parts = urlsplit(url or "")
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme in {"http", "https"} and parts.netloc else None
+
+def expected_site_move(case):
+    command = case["command"]
+    origin = web_origin(case["webViewUrl"])
+    is_moved = case["webViewUrl"] is not None and origin != command["siteOrigin"]
+    answer = {"errorCode": None, "sentUrl": None, "storedUrl": None, "serverSteps": []}
+    if command["isWrite"]:
+        # 쓰기는 지금과 같음. 누른 뒤면 반영됐는지 모름
+        return {**answer, "errorCode": ("RESULT_UNKNOWN" if case["ranBeforeMove"] else "SITE_NOT_ALLOWED") if is_moved else None}
+    if case["webViewUrl"] is None or case["pageState"] != "SETTLED":
+        # 이 명령의 화면인지 확실하지 않으면 주소를 비교하지도 보내지도 않음
+        return {**answer, "errorCode": "PAGE_LOAD_FAILED"}
+    if not is_moved:
+        # 다른 origin에서 왔거나 늦게 온 답은 버리므로 답이 없는 것과 같음
+        is_answered = case["messageOrigin"] == command["siteOrigin"] and not case["isLateMessage"]
+        return {**answer, "errorCode": None if is_answered else "PAGE_LOAD_FAILED"}
+    answer["errorCode"] = "SITE_NOT_ALLOWED"
+    if command["type"] not in {"OPEN", "CLICK"} or not case["ranBeforeMove"]:
+        return answer
+    answer["sentUrl"] = origin
+    if origin is None or not SERVER_ORIGIN.fullmatch(origin):
+        return answer
+    answer["storedUrl"] = origin
+    # 표시가 꺼져 있어도 명령 기록에 반영 여부를 모르는 쓰기가 있으면 적용하지 않음
+    if not case["reconciliationRequired"] and set(case["writes"]) <= {"CONFIRMED", "NOT_SUBMITTED"}:
+        answer["serverSteps"] = {
+            ("BLOCKED", None): [],
+            ("ALLOWED", None): ["READ"],
+            ("NEEDS_PERMISSION", "ALLOW"): ["SITE_PERMISSION", "READ"],
+            ("NEEDS_PERMISSION", "DENY"): ["SITE_PERMISSION", "READ_DENIED"],
+        }[(case["siteAccess"], case["answer"])]
+    return answer
+
+# 넘어간 사이트의 origin 말고는 아무것도 보내지 않음
+def validate_site_moved(data):
+    candidate = data["siteMovedCandidate"]
+    url = candidate["result"]["screen"]["url"]
+    require(SERVER_ORIGIN.fullmatch(url) is not None, "Moved site is an origin only")
+    require(url != candidate["commandSiteOrigin"], "Moved site differs from the command")
+    require(candidate["result"] == {"status": "FAILED", "errorCode": "SITE_NOT_ALLOWED", "screen": {"url": url, "title": None, "text": None, "truncated": False, "hasPasswordField": False, "items": [], "submissionTargets": []}}, "Moved site has no content")
+    names = [c["case"] for c in candidate["cases"]]
+    require(len(names) == len(set(names)), "Unique moved site case names")
+    for case in candidate["cases"]:
+        require(case["pageState"] in {"SETTLED", "MOVING", "STALE"}, "Page state")
+        require(set(case["writes"]) <= {"CONFIRMED", "NOT_SUBMITTED", "UNKNOWN", "FAILED_WITHOUT_PROOF"}, "Write record")
+        require(not case["command"]["createdByMove"] or (case["command"]["type"] == "READ" and not case["expected"]["serverSteps"]), "Follow-up READ is made once")
+        require(case["expected"] == expected_site_move(case), f"siteMovedCandidate {case['case']}")
+
+def find_moved(data, name):
+    return next(c for c in data["siteMovedCandidate"]["cases"] if c["case"] == name)
+
 def validate_version(data, readme):
     label = data["meta"]["version"] + (" 후보" if data["meta"].get("candidate") else "")
     require(f"Version: **{label}**" in readme, "README and fixture versions")
@@ -733,6 +792,22 @@ def check_rejects_corrupt_examples(data):
         ("resend when unknown", lambda x: find_case(x, "NO_RETRY_WHEN_UNKNOWN")["expected"].update(send=True)),
         ("briefing without limit", lambda x: x["sprint2"]["notificationRequests"]["BRIEF"].update(notAfter=None)),
         ("push data leak", lambda x: x["sprint2"]["pushData"]["valid"].update(title="백엔드 모임 신청")),
+        ("moved site leaks the path", lambda x: x["siteMovedCandidate"]["result"]["screen"].update(url="https://m.example.com/my?id=1")),
+        ("moved site leaks the text", lambda x: x["siteMovedCandidate"]["result"]["screen"].update(text="내 정보")),
+        ("moved site sends the full address", lambda x: find_moved(x, "MOVED_TO_ALLOWED_SITE")["expected"].update(sentUrl="https://m.example.com/my?id=1")),
+        ("moved site inherits permission", lambda x: find_moved(x, "MOVED_THEN_ALLOW")["expected"].update(serverSteps=["READ"])),
+        ("denied site is read", lambda x: find_moved(x, "MOVED_THEN_DENY")["expected"].update(serverSteps=["SITE_PERMISSION", "READ"])),
+        ("blocked site asks the user", lambda x: find_moved(x, "MOVED_TO_BLOCKED_SITE")["expected"].update(serverSteps=["SITE_PERMISSION"])),
+        ("moved site read with an unknown write", lambda x: find_moved(x, "MOVED_WITH_UNKNOWN_WRITE")["expected"].update(serverSteps=["READ"])),
+        ("unreadable address is stored", lambda x: find_moved(x, "MOVED_TO_UNREADABLE_ADDRESS")["expected"].update(storedUrl="http://[::1]:8080")),
+        ("second move makes another read", lambda x: find_moved(x, "MOVED_AGAIN")["expected"].update(serverSteps=["READ"])),
+        ("forged message is accepted", lambda x: find_moved(x, "FORGED_MESSAGE")["expected"].update(errorCode=None)),
+        ("moved site read with an unproven failed write", lambda x: find_moved(x, "MOVED_WITH_UNPROVEN_FAILED_WRITE")["expected"].update(serverSteps=["READ"])),
+        ("address sent while loading", lambda x: find_moved(x, "MOVED_BUT_STILL_LOADING")["expected"].update(errorCode="SITE_NOT_ALLOWED", sentUrl="https://m.example.com")),
+        ("address of an earlier page is sent", lambda x: find_moved(x, "ADDRESS_OF_EARLIER_PAGE")["expected"].update(errorCode="SITE_NOT_ALLOWED", sentUrl="https://m.example.com")),
+        ("late message is accepted", lambda x: find_moved(x, "LATE_MESSAGE_FROM_SAME_SITE")["expected"].update(errorCode=None)),
+        ("write reports the moved site", lambda x: find_moved(x, "WRITE_ON_MOVED_PAGE")["expected"].update(sentUrl="https://m.example.com")),
+        ("submission that moved is retryable", lambda x: find_moved(x, "SUBMITTED_THEN_MOVED")["expected"].update(errorCode="SITE_NOT_ALLOWED")),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:
@@ -741,6 +816,7 @@ def check_rejects_corrupt_examples(data):
         try:
             validate(corrupt)
             validate_sprint2(corrupt)
+            validate_site_moved(corrupt)
         except (ValueError, KeyError, StopIteration, TypeError):
             continue
         raise ValueError(f"Validator accepted corrupt fixture: {description}")
@@ -751,6 +827,7 @@ if __name__ == "__main__":
     fixtures = json.loads((folder / "fixtures.json").read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
     validate(fixtures)
     validate_sprint2(fixtures)
+    validate_site_moved(fixtures)
     validate_version(fixtures, (folder / "README.md").read_text(encoding="utf-8"))
     rejected = check_rejects_corrupt_examples(fixtures)
     print("PASS: contract fixture keys, enums, approval, approved values, screen chain, target and failure cases")
