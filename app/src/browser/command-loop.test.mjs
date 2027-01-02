@@ -14,6 +14,8 @@ function setUp(overrides = {}) {
     getDeviceId: () => 7,
     getActiveTasks: () => [{ status: 'EXECUTING' }],
     mayHaveCommand: () => true,
+    isStopped: () => false,
+    isCommandStopped: () => false,
     claim: async (deviceId) => {
       log.push(`claim ${deviceId}`);
       return commands.shift() ?? null;
@@ -124,4 +126,28 @@ test('작업이 모두 끝나면 페이지를 닫고, 승인을 기다리는 동
   const waiting = setUp({ mayHaveCommand: () => false });
   await waiting.tick();
   assert.deepEqual(waiting.log, []);
+});
+
+test('멈춘 작업만 있으면 명령을 가져오지 않고, 다른 작업이 있으면 가져옴', async () => {
+  const isStopped = (taskId) => taskId === 1;
+  const stopped = setUp({ getActiveTasks: () => [{ taskId: 1 }], isStopped });
+  await stopped.tick();
+  assert.deepEqual(stopped.log, []);
+
+  const other = setUp({ getActiveTasks: () => [{ taskId: 1 }, { taskId: 2 }], isStopped });
+  await other.tick();
+  assert.deepEqual(other.log, ['claim 7', 'execute 10', 'send 10', 'clear']);
+});
+
+test('명령을 가져오는 동안 멈추면 실행하지 않고 결과도 보내지 않음', async () => {
+  let isStopped = false;
+  const { tick, log } = setUp({
+    isCommandStopped: () => isStopped,
+    claim: async () => {
+      isStopped = true;
+      return { commandId: 10, taskId: 1, type: 'CLICK' };
+    },
+  });
+  await tick();
+  assert.deepEqual(log, []);
 });

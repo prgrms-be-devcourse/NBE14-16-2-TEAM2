@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadTs } from '../../scripts/load-ts.mjs';
 
-const { isBrowserFirst, mayHaveCommand, toPermission, toWork } = await loadTs(
+const { findHeldTasks, isBrowserFirst, mayHaveCommand, toPermission, toWork } = await loadTs(
   new URL('./command-permission.ts', import.meta.url),
 );
 
@@ -105,4 +105,42 @@ test('진행 중인 작업이 여럿이면 지금 페이지를 연 작업을 보
   assert.equal(toWork([TASK, next], null).taskId, 1);
   // 페이지를 연 작업이 사용자를 기다리면 진행 중인 작업이 먼저
   assert.equal(toWork([TASK, { ...next, status: 'AWAITING_APPROVAL' }], 2).taskId, 1);
+});
+
+test('비서가 일하는 동안에만 멈출 수 있음', () => {
+  for (const status of ['PLANNING', 'APPROVED', 'EXECUTING']) {
+    assert.equal(toWork([{ ...TASK, status }]).canStop, true, status);
+  }
+  for (const status of ['AWAITING_INPUT', 'CANCELED']) {
+    const work = toWork([{ ...TASK, status, reconciliationRequired: true }]);
+    assert.equal(work.canStop, false, status);
+  }
+});
+
+test('이미 보낸 쓰기를 확인하는 작업은 확인 중으로 표시', () => {
+  const isChecking = (status, reconciliationRequired) =>
+    toWork([{ ...TASK, status, reconciliationRequired }]).isChecking;
+  assert.equal(isChecking('EXECUTING', true), true);
+  assert.equal(isChecking('CANCELED', true), true);
+  assert.equal(isChecking('EXECUTING', false), false);
+  assert.equal(isChecking('AWAITING_INPUT', true), false);
+});
+
+test('앱이 응답하지 않아 멈춘 작업은 모두 따로 보여 주고, 지금 하는 일로는 고르지 않음', () => {
+  const stalled = [1, 2].map((taskId) => ({ ...TASK, taskId, status: 'AWAITING_APP', reconciliationRequired: true }));
+  assert.equal(toWork(stalled), null); // 같은 작업의 안내가 두 번 나오지 않음
+  assert.deepEqual(findHeldTasks(stalled, null, () => false), stalled);
+});
+
+test('사용자가 멈춘 작업은 진행 중인 다른 작업을 가리지 않고 따로 보여 줌', () => {
+  const next = { ...TASK, taskId: 2 };
+  const isStopped = (taskId) => taskId === 1;
+  const work = toWork([TASK, next], 1, isStopped);
+  assert.equal(work.taskId, 2);
+  assert.deepEqual(findHeldTasks([TASK, next], work, isStopped), [TASK]);
+
+  // 다른 일이 없으면 지금 하는 일로 한 번만 보여 줌
+  const only = toWork([TASK], 1, isStopped);
+  assert.equal(only.taskId, 1);
+  assert.deepEqual(findHeldTasks([TASK], only, isStopped), []);
 });

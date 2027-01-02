@@ -4,6 +4,7 @@ import type { Conversation } from '@/api/messages';
 export type Sent =
   | { type: 'REQUEST'; text: string; afterId: number; afterTaskId: number } // 보낼 때 마지막 메시지와 작업의 번호
   | { type: 'DECISION'; taskId: number; planVersion: number }
+  | { type: 'CANCEL'; taskId: number }
   | { type: 'ANSWER'; taskId: number; messageId: number; text: string | null }; // 선택지를 눌렀으면 null
 
 // 새 요청의 기록. 대화를 받기 전에는 예전에 보낸 같은 글과 구분할 수 없으므로 null이고, 보내면 안 됨
@@ -45,6 +46,11 @@ export function isReflected(sent: Sent, conversation: Conversation): boolean {
           task.taskId === sent.taskId &&
           task.planVersion === sent.planVersion &&
           task.status === 'AWAITING_APPROVAL',
+      );
+    case 'CANCEL':
+      // 반영됐는지 확인하는 동안에는 취소한 작업도 목록에 남음
+      return !activeTasks.some(
+        (task) => task.taskId === sent.taskId && task.status !== 'CANCELED',
       );
     case 'ANSWER':
       if (sent.text !== null) {
