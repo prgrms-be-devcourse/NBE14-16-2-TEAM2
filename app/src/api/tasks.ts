@@ -33,6 +33,24 @@ export async function decideTask(
   });
 }
 
+// 카드에 답한 내용. 선택지나 직접 쓴 글 중 하나만 보냄. 글은 질문 카드에만 쓸 수 있음
+export type Answer = { optionId: string } | { text: string };
+
+// 기다리는 카드(messageId)에 답함. 서버는 접수만 하고, 이어지는 결과는 대화 조회로 받음
+export async function answerCard(
+  deviceId: number,
+  requestKey: string,
+  taskId: number,
+  messageId: number,
+  answer: Answer,
+): Promise<void> {
+  await apiRequest(`/api/tasks/${taskId}/messages`, {
+    method: 'POST',
+    headers: writeHeaders(deviceId, requestKey),
+    body: { messageId, ...answer },
+  });
+}
+
 function writeHeaders(deviceId: number, requestKey: string): Record<string, string> {
   return { 'Device-Id': String(deviceId), 'Idempotency-Key': requestKey };
 }

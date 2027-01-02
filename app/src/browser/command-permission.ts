@@ -12,21 +12,27 @@ export function mayHaveCommand({ status, reconciliationRequired }: ActiveTask): 
 }
 
 // 화면에 보여 줄 일. key는 일을 구분하는 값
-export type Work = { key: string; isWaitingForUser: boolean };
+export type Work = { key: string; taskId: number; isWaitingForUser: boolean };
 
 // 지금 하는 일. 명령이 있을 작업이 없으면 null
 // 반영됐는지 모르는 작업은 확인될 때까지 목록에 남으므로, 진행 중인 작업과 사용자를 기다리는 작업보다 뒤에 고름
-export function toWork(activeTasks: ActiveTask[]): Work | null {
+// 진행 중인 작업이 여럿이면 지금 페이지를 연 작업(openTaskId)을 고름
+export function toWork(activeTasks: ActiveTask[], openTaskId: number | null = null): Work | null {
   const candidates = activeTasks.filter(mayHaveCommand);
   if (candidates.length === 0) {
     return null;
   }
+  const running = candidates.filter(
+    (candidate) => !isWaitingForUser(candidate) && !candidate.reconciliationRequired,
+  );
   const task =
-    candidates.find((candidate) => !isWaitingForUser(candidate) && !candidate.reconciliationRequired) ??
+    running.find((candidate) => candidate.taskId === openTaskId) ??
+    running.at(0) ??
     activeTasks.findLast(isWaitingForUser) ??
     candidates[0];
   return {
     key: `${task.taskId}:${task.planVersion}:${toStep(task)}`,
+    taskId: task.taskId,
     isWaitingForUser: isWaitingForUser(task),
   };
 }
