@@ -9,6 +9,8 @@ import com.hedge.agent.tool.AskCall.HandoffReason;
 import com.hedge.agent.tool.AskCall.Status;
 import com.hedge.agent.tool.Page;
 import com.hedge.agent.tool.ReadCall;
+import com.hedge.agent.tool.SearchCall;
+import com.hedge.agent.tool.SearchResults;
 import com.hedge.agent.tool.ToolCall;
 import com.hedge.agent.tool.ToolErrorCode;
 import com.hedge.agent.tool.ToolSpecs;
@@ -28,6 +30,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 // 비용이 들지 않는 가짜 모델. 도구를 받으면 읽기 → 제안 → 입력 → 제출 → 확인 순서로 고르고, 없으면 마지막 메시지를 되돌려 줌
+// 주소 없이 "검색"이 들어간 요청이면 첫 문장으로 검색해 첫 번째 주소를 엶. 뒤에 적힌 이름 같은 값은 보내지 않음
 // 특정 페이지의 내용은 모르고 화면 글의 형식만 봄. 값은 요청에 "이름: 김민수"처럼 적힌 것을 쓰고, 없으면 시험용 값을 넣음
 public class FakeChatModel implements ChatModel {
 
@@ -81,7 +84,12 @@ public class FakeChatModel implements ChatModel {
             }
         }
         if (progress.screen == null) {
-            return openOr(request, AskCall.question("어느 페이지에서 할까요? 주소를 알려 주세요.", List.of()));
+            if (progress.found != null) {
+                return progress.found.items().isEmpty()
+                    ? "찾은 페이지가 없어요." : ActCall.open(progress.found.items().getFirst().url());
+            }
+            return openOr(request, request.contains("검색") ? new SearchCall(request.split("[.\n]")[0])
+                : AskCall.question("어느 페이지에서 할까요? 주소를 알려 주세요.", List.of()));
         }
         if (progress.submitted) {
             return progress.last instanceof ReadCall ? report(progress) : new ReadCall(null);
@@ -177,6 +185,7 @@ public class FakeChatModel implements ChatModel {
         private ToolCall last;
         private ToolErrorCode error; // 마지막 도구가 실패한 이유
         private UserReply reply; // 마지막 도구가 ask일 때 사용자의 답
+        private SearchResults found; // 가장 최근 검색 결과
         private FakeScreen screen; // 가장 최근 화면
         private AskCall plan; // 지금 유효한 승인. 화면이나 값이 달라지면 버림
         private boolean submitted;
@@ -188,6 +197,9 @@ public class FakeChatModel implements ChatModel {
             last = call;
             error = code.isString() ? ToolErrorCode.valueOf(code.asString()) : null;
             reply = call instanceof AskCall && error == null ? json.treeToValue(data, UserReply.class) : null;
+            if (call instanceof SearchCall && error == null) {
+                found = json.treeToValue(data, SearchResults.class);
+            }
             if (data.hasNonNull("text")) {
                 screen = FakeScreen.of(json.treeToValue(data, Page.class));
             }

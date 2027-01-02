@@ -6,6 +6,10 @@ spring:
   main:
     web-application-type: none # 워커는 웹 서버를 띄우지 않음
 
+hedge:
+  search:
+    tavily-api-key: ${TAVILY_API_KEY:} # 비어 있으면 검색하지 않음
+
 db-scheduler:
   threads: 5
   polling-interval: 1s # 기본 10초. 채팅 응답이 늦어지지 않게 단축

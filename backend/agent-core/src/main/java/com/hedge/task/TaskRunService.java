@@ -49,6 +49,7 @@ public class TaskRunService {
     private static final String UNKNOWN_TEXT = "사이트에 반영됐는지 확인하지 못했어요. 사이트에서 직접 확인해 주세요.";
 
     private final TaskRepository taskRepository;
+    private final TaskMessageRepository messageRepository;
     private final PlannedActionRepository plannedActionRepository;
     private final MessageWriter messageWriter;
     private final TaskScreens taskScreens;
@@ -73,7 +74,8 @@ public class TaskRunService {
             return Optional.empty();
         }
         task.begin();
-        return Optional.of(new LoopInput(task.getId(), task.getOriginalRequest(), findHistory(task.getId())));
+        return Optional.of(new LoopInput(
+            task.getId(), task.getOriginalRequest(), findHistory(task.getId()), findAllowedUrl(task.getId())));
     }
 
     // 루프의 결과 반영. 그 사이 작업이 바뀌었으면 아무것도 저장하지 않고 false
@@ -109,6 +111,15 @@ public class TaskRunService {
             .sorted(Comparator.comparing(CompletedStep::completedAt))
             .map(CompletedStep::step)
             .toList();
+    }
+
+    // 사이트를 허용받으려고 멈춘 주소. 답하기 전에는 작업이 실행되지 않으므로 마지막 카드면 이미 답한 것
+    private String findAllowedUrl(long taskId) {
+        return messageRepository.findFirstByTaskIdAndRoleOrderByIdDesc(taskId, MessageRole.AGENT)
+            .filter(message -> message.getType() == MessageType.SITE_PERMISSION)
+            .map(message -> new Card(message.getType(), message.getContent(), message.getPayload()))
+            .flatMap(card -> phoneCommandIssuer.getObject().findAllowedUrl(taskId, card))
+            .orElse(null);
     }
 
     // 승인을 받아 놓고 제출하지 않았거나 반영 여부를 모르면 모델의 글이 사실과 다를 수 있어 서버가 아는 것만 알림
