@@ -61,12 +61,22 @@ export type CommandResult =
 export type PageMessage = { commandId: number; result: CommandResult };
 
 // WebView의 injectJavaScript에 넣을 코드. 페이지가 바뀌었는지와 관계없이 매번 그대로 넣으면 됨
+// window.__hedge와 postMessage는 페이지가 바꿔 둘 수 있으므로, 사이트를 먼저 확인하고 같을 때만 명령을 넘김
+// 확인과 거절은 함수로 감싸지 않음. 감싸면 페이지가 부른 함수의 코드(caller)에서 승인한 값을 읽을 수 있음
 export function buildPageScript(command: PageCommand): string {
-  return `${PAGE_RUNTIME}
+  const denied: PageMessage = {
+    commandId: command.commandId,
+    result: { status: 'FAILED', errorCode: 'SITE_NOT_ALLOWED', screen: null },
+  };
+  return `if (location.origin === ${JSON.stringify(command.siteOrigin)}) {
+${PAGE_RUNTIME}
 (function (command) {
   window.__hedge.executeCommand(command).then(function (result) {
     window.ReactNativeWebView.postMessage(JSON.stringify({ commandId: command.commandId, result: result }));
   });
 })(${JSON.stringify(command)});
+} else {
+  window.ReactNativeWebView.postMessage(${JSON.stringify(JSON.stringify(denied))});
+}
 true;`;
 }
