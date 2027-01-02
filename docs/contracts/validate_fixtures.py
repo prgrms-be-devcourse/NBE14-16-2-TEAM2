@@ -3,6 +3,7 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import json
 import copy
+import itertools
 
 def require(condition, description):
     if not condition:
@@ -119,7 +120,7 @@ def judge_write(write, guarantee=True):
         return "UNRESOLVED" if write["type"] == "CLICK" else "SETTLED"
     return "SETTLED" if guarantee and write.get("deliveries", 1) == 1 else "UNPROVEN"
 
-# P2 candidate (B proposed, C agreed and D agreed with the direction on 2027-01-01, A not answered): a submit that failed without evidence may have run on an earlier delivery.
+# P2 candidate (B proposed, A, C and D agreed with the direction, 2027-01-02): a submit that failed without evidence may have run on an earlier delivery.
 # Whatever the failure code, it is confirmed before any write, like an unknown result. The stored code stays as the phone answered.
 def unproven_submit(write, guarantee=True):
     return write.get("type") == "CLICK" and judge_write(write, guarantee) == "UNPROVEN"
@@ -187,7 +188,7 @@ def is_used_up(write, guarantee=True):
         return write["sent"]
     return status in {"SENT", "TIMEOUT"} or (status == "DONE" and (write["type"] == "CLICK" or write.get("stoppedMidway", False)))
 
-# INPUT exception (B proposed, C and D agreed on 2027-01-01, A not answered). It is not turned on before P2 (B proposed, C agreed on 2027-01-02, A not answered). Whatever the delivery count, a field that failed on time with one of these
+# INPUT exception (B proposed, A, C and D agreed, 2027-01-02). It is not turned on before P2 (B proposed, A and C agreed on 2027-01-02). Whatever the delivery count, a field that failed on time with one of these
 # two codes may be filled again under the same approval, once the screen was read again and matches the approved one. A submit never gets this.
 def may_refill(write, same_screen):
     return same_screen and write["type"] == "INPUT" and write["status"] == "FAILED" and write["errorCode"] in {"ELEMENT_NOT_FOUND", "PAGE_LOAD_FAILED"}
@@ -225,6 +226,15 @@ def expected_revocation(case):
     settled = all(w["status"] != "SENT" or w["result"] is not None for w in case["writes"])
     return {"current": current, "proposed": 204 if case["taskStatus"] in {"CANCELED", "EXPIRED"} and settled else current}
 
+# What develop does now (HEDGEV2-39). It looks at the saved flag only, so a submit that may have run is missed until the flag is saved, and its records are erased.
+# C raised it on 2027-01-02. What to answer then is undecided, so such a case is refused. An ended task never blocks the deletion.
+def expected_account_deletion(case):
+    active = case["taskStatus"] not in TERMINAL
+    if active and (case["taskStatus"] == "EXECUTING" or case["reconciliationRequired"]):
+        return {"httpStatus": 409, "code": "EXECUTION_IN_PROGRESS", "recordsKept": True}
+    require(not active or not any(w["type"] == "CLICK" and judge_write(w) != "SETTLED" for w in case["writes"]), "Deleting the account before the flag is saved is undecided")
+    return {"httpStatus": 204, "code": None, "recordsKept": False}
+
 def expected_phone_start(case):
     if case["record"] == "RESULT_SAVED":
         return {"execute": False, "report": "SAVED_RESULT"}
@@ -256,6 +266,17 @@ def expected_history_step(case):
     if case["completedAt"] is None:
         return {"inHistory": False, "errorCode": None, "page": None}
     return {"inHistory": True, "errorCode": case["errorCode"], "page": None if case["status"] == "TIMEOUT" else case["storedPage"]}
+
+# What the model is told about a failed submit (A proposed on 2027-01-02, B made it a candidate). The model does not know the delivery count, so a submit that may have run is told as RESULT_UNKNOWN.
+# Only the record given to the model changes: the stored code stays as the phone answered, and the apps see nothing new. A field, a link and a failure after one delivery keep their code.
+# The model may ignore it, so this is not what prevents a second submit.
+# The cases here were answered before the limit, so the stored code is the phone's answer.
+def expected_model_history_code(case):
+    stored, result = case["storedErrorCode"], case["result"]
+    require(result is None or stored == result["errorCode"], "The stored code is what the phone answered")
+    write = {"type": case["type"], "sent": case["deliveries"] != 0, "result": result, "deliveries": case["deliveries"]}
+    told_unknown = case["p2"] and case["isWrite"] and unproven_submit(write)
+    return {"storedErrorCode": stored, "modelErrorCode": "RESULT_UNKNOWN" if told_unknown else stored}
 
 # "valuesOnly" shows what accepting approved values and links alone would conclude.
 def expected_screen_evidence(case):
@@ -408,7 +429,7 @@ def expected_delivery_evidence(case):
              "errorCode": (result or {}).get("errorCode"), "deliveries": count}
     return {"judgement": judge_write(write), "approvalUsedUp": is_used_up(write)}
 
-# One card asks about one target (review candidate, not agreed by A, C or D). "target" is the server's own conclusion, not a field: writes share a card only when it is equal and they belong to the same approval.
+# One card asks about one target (review candidate. A and C agreed with the basis on 2027-01-02, D not answered). "target" is the server's own conclusion, not a field: writes share a card only when it is equal and they belong to the same approval.
 # null means the server could not tell, so that write gets its own card. This basis is a candidate. A case without "target" has one target, as before.
 # A field does not decide the end, so it is recorded with the first card.
 def confirmation_cards(writes, guarantee=True):
@@ -421,15 +442,26 @@ def confirmation_cards(writes, guarantee=True):
     first = next(iter(cards), None)
     return [[w["commandId"] for w in unresolved if w["commandId"] in asked or (key == first and w["type"] == "INPUT")] for key, asked in cards.items()]
 
-# True when the user could not tell two submits apart and answered them differently, so which one was applied is unknown. Only a pair of the last approval and an earlier one is judged:
-# there the end would change if the two answers were swapped. Inside one approval, or among earlier ones only, what to do is undecided.
+# True when the user could not tell two submits apart, answered them differently, and swapping the two answers would change the end (C proposed and A agreed on 2027-01-02, D not answered).
+# Then which one decides the end is unknown, so the task waits. When the swap changes nothing, the task ends with the last answer.
+# The last approval may have several cards. Whether the newest one decides or any applied one is enough is undecided, so a task where that matters is refused.
 def answers_cannot_be_matched(cards, looks, writes, recorded):
     plan = {w["commandId"]: w["planVersion"] for w in writes if w["type"] == "CLICK"}
-    last = max(plan.values())
-    asked = [(look, recorded[str(n)], plan[n] == last) for card, look in zip(cards, looks) for n in card if n in plan]
-    pairs = [(a, b) for a in asked for b in asked if a[0] == b[0] and a[1] == "APPLIED" and b[1] == "NOT_APPLIED"]
-    require(all(a[2] != b[2] for a, b in pairs), "Different answers about look-alike submits on one side of the last approval are undecided")
-    return bool(pairs)
+    clicks = [[n for n in card if n in plan] for card in cards]
+    answers = [recorded[str(card[0])] for card in clicks]
+    last = [i for i, card in enumerate(clicks) if any(plan[n] == max(plan.values()) for n in card)]
+    newest = max(last, key=lambda i: max(clicks[i]))
+    def swaps_change(end):
+        for i, j in itertools.combinations(range(len(cards)), 2):
+            swapped = list(answers)
+            swapped[i], swapped[j] = answers[j], answers[i]
+            if looks[i] == looks[j] and end(swapped) != end(answers):
+                return True
+        return False
+    newest_decides, any_decides = (lambda x: x[newest] == "APPLIED"), (lambda x: any(x[i] == "APPLIED" for i in last))
+    by_newest = swaps_change(newest_decides)
+    require(by_newest == swaps_change(any_decides) and (by_newest or newest_decides(answers) == any_decides(answers)), "Which submit of the last approval decides the end is undecided")
+    return by_newest
 
 # Asks the cards in turn. Every card keeps the limit of the first one. An answer counts only for the writes of its own card.
 # When the answers cannot be matched to the submits, the task does not end. The last card stays, and only its answer can be changed.
@@ -463,7 +495,11 @@ def run_confirmation_cards(case):
         answer = {"httpStatus": http, "code": code, "taskStatus": status, "reconciliationRequired": flag, "card": number if waiting else None,
                   "about": cards[number - 1] if waiting else [], "expiresAt": limit.isoformat() if waiting else None}
         require(e["expect"] == answer, f"{case['case']} at {e['now']}")
-    return {"cards": cards, "recorded": recorded, "taskStatus": status, "reconciliationRequired": flag, "newWrite": False}
+    done = {"cards": cards, "recorded": recorded, "taskStatus": status, "reconciliationRequired": flag, "newWrite": False}
+    answers = {(look, recorded.get(str(card[0]))) for card, look in zip(cards, looks)}
+    if status in {"COMPLETED", "FAILED"} and any((look, "APPLIED") in answers and (look, "NOT_APPLIED") in answers for look in looks):
+        done["notice"] = "EARLIER_RESULT_NOT_MATCHED"  # The end is sure, but which of the earlier look-alikes was applied is not. The notice must not name one (C)
+    return done
 
 # One card, not two: the model's own question is not shown beside the server's confirmation card.
 def expected_model_question(case):
@@ -478,7 +514,7 @@ def expected_model_question(case):
     return {"card": "SERVER_CONFIRMATION", "about": confirmation_cards(case["writes"], guarantee)[0], "cards": 1,
             "taskStatus": "AWAITING_INPUT", "reconciliationRequired": True}
 
-# P2 candidate (B proposed, C agreed and D agreed with the direction on 2027-01-01, A not answered). "Nothing was submitted" is said only when no submit can have run. C reproduced the wrong notice on a phone.
+# P2 candidate (B proposed, A, C and D agreed with the direction, 2027-01-02). "Nothing was submitted" is said only when no submit can have run. C reproduced the wrong notice on a phone.
 def expected_end_notice(case):
     def may_have_run(write):
         return write["type"] == "CLICK" and (write.get("confirmed", False) or judge_write(write, case["startedGuarantee"]) != "SETTLED")
@@ -525,9 +561,9 @@ def expected_send(case, request):
             and (request["kind"] != "BRIEFING_READY" or case["settingEnabled"])}
 
 
-# The INPUT exception is never on while P2 is off (B proposed, C agreed on 2027-01-02, A not answered), nor while the server cannot check every condition of it.
+# The INPUT exception is never on while P2 is off (B proposed, A and C agreed on 2027-01-02), nor while the server cannot check every condition of it.
 # "rereadChecked": whether the server makes sure the screen was read again after the failure. Neither develop nor the server candidate does (HEDGEV2-40).
-# This judges the settings only. Whether develop's present reuse stays until P2 is undecided and is not a case here.
+# This judges the settings only. develop's present reuse stays until P2, and P2 may come without the reread check (A and C agreed on 2027-01-02).
 def expected_rollout(case):
     return {"allowed": not case["fieldException"] or (case["p2"] and case.get("rereadChecked", True))}
 
@@ -553,8 +589,8 @@ def run_sequence(case, types):
             if c["status"] == "PENDING":
                 c["status"] = "CANCELED"
 
-    # P2 looks at every write of the task, not at the saved flag or the writes of one approval (C, 2027-01-02; A and D not answered).
-    # The flag is saved when P2 is turned on. A task that was missed gets it at the first check. "but": the command being delivered does not stop itself.
+    # P2 looks at every write of the task, not at the saved flag or the writes of one approval (C proposed and A agreed on 2027-01-02, D not answered).
+    # The flag is saved at the first check, not when P2 is turned on (B proposed, C agreed on 2027-01-02). "but": the command being delivered does not stop itself.
     def writes_blocked(but=None):
         if task["status"] not in TERMINAL and any(unproven_submit(w, guarantee) for w in writes()):
             task["flag"] = True
@@ -582,12 +618,14 @@ def run_sequence(case, types):
 
     def claim(e, t):
         ended = task["status"] in TERMINAL
+        if not ended and not e.get("rolledBack"):
+            end_held_writes()
         unresolved = [w for w in writes() if judge_write(w, guarantee) != "SETTLED"]
         moved = bool(unresolved) and task["otherTaskAt"] is not None and task["otherTaskAt"] > min(w["sentAt"] for w in unresolved)
         may_repeat = task["flag"] and task["allowed"] and not moved
         waiting = [c for c in commands.values() if c["status"] in {"SENT", "PENDING"} and t < c["expiresAt"]
                    and (c["confirmation"] and may_repeat if ended else task["status"] in RUNNING)]
-        waiting = [c for c in waiting if not (c["isWrite"] and writes_blocked(c["id"]))]  # Made or sent once before P2 was turned on. A read still goes
+        waiting = [c for c in waiting if not (c["isWrite"] and writes_blocked(c["id"]))]  # Sent once before P2 was turned on. A read still goes
         waiting.sort(key=lambda c: (c["status"] != "SENT", c["id"]))
         if not waiting and unresolved:
             first = min(w["sentAt"] for w in unresolved)
@@ -696,11 +734,16 @@ def run_sequence(case, types):
             task.update(status=status, flag=False, waitUntil=None)
         return {"status": task["status"], "reconciliationRequired": task["flag"]}
 
+    # A submit that failed without evidence counts before the flag is saved (C agreed under conditions on 2027-01-02). The user still sees only the approval card, so that task is canceled with a notice.
+    # Any other active task is refused, as if the flag had been saved. A refusal saves nothing. A submit that answered DONE is not changed here. All commands and plans here belong to the revoked site.
     def revoke(e, t):
-        answer = expected_revocation({"taskStatus": task["status"], "reconciliationRequired": task["flag"], "writes": writes()})["current"]
+        found = task["status"] not in TERMINAL and any(unproven_submit(w, guarantee) for w in writes())
+        waiting_plan = task["status"] == "AWAITING_APPROVAL"
+        answer = expected_revocation({"taskStatus": task["status"], "reconciliationRequired": task["flag"] or (found and not waiting_plan), "writes": writes()})["current"]
         if answer == 204:
-            require(task["flag"] or task["status"] in TERMINAL or not any(unproven_submit(w, guarantee) for w in writes()), "Revoking the site before the flag is saved is undecided")
             task["allowed"] = False
+            if found:  # Two facts, not one: the earlier submit is unknown, and the content of the card was not submitted (C)
+                task["notices"] += ["EARLIER_SUBMIT_UNKNOWN", "CLOSED_PLAN_NOT_SUBMITTED"]
             if task["status"] not in TERMINAL:
                 end("CANCELED")
         return {"httpStatus": answer}
@@ -708,7 +751,7 @@ def run_sequence(case, types):
     def allow(e, t):
         task.update(allowed=True, allowedAt=t)
 
-    def new_approval(e, t):  # P2 candidate (B proposed, C agreed and D agreed with the direction on 2027-01-01, A not answered). No new plan is approved while a write waits for confirmation, and an ended task is not revived
+    def new_approval(e, t):  # P2 candidate (B proposed, A, C and D agreed with the direction, 2027-01-02). No new plan is approved while a write waits for confirmation, and an ended task is not revived
         approved = task["status"] in RUNNING and not needs_confirmation(writes(), task["flag"], guarantee=guarantee)
         if approved:
             for c in commands.values():
@@ -718,9 +761,9 @@ def run_sequence(case, types):
             task["status"] = "EXECUTING"
         return {"approved": approved}
 
-    # Review candidate (D's condition on 2027-01-01, C agreed under conditions on 2027-01-02, A not answered). A waiting approval card is closed, not only refused, once a write needs confirmation.
+    # Review candidate (D's condition on 2027-01-01, C agreed under conditions and A agreed with them on 2027-01-02). A waiting approval card is closed, not only refused, once a write needs confirmation.
     # The change stays even when the request is answered with 409. The 24 hours of the approval come first (C): after them nothing is changed here and the expiry ends the task.
-    # 24 hours from the change for the first card is C's proposal and a candidate (A and D not answered). The next cards keep that limit. The stored state of the closed plan is undecided.
+    # 24 hours from the change for the first card is C's proposal and a candidate (A agreed on 2027-01-02, D not answered). The next cards keep that limit. The stored state of the closed plan is undecided.
     def close_pending_plan(t):
         if task["status"] != "AWAITING_APPROVAL" or t >= task["waitUntil"] or not needs_confirmation(writes(), task["flag"], guarantee=guarantee):
             return
@@ -745,9 +788,7 @@ def run_sequence(case, types):
             task.update(status="APPROVED", waitUntil=None)
         return {"httpStatus": 200 if e["decision"] == "REJECT" else 202, "code": None, "taskStatus": task["status"], "reconciliationRequired": task["flag"]}
 
-    def turn_on_p2(e, t):  # A waiting approval is changed by CHECK_PENDING_PLAN or DECIDE instead
-        require(task["status"] in RUNNING, "Only a running task is checked here")
-        writes_blocked()
+    def turn_on_p2(e, t):  # Nothing is saved here. C withdrew that on 2027-01-02: a waiting approval would get the flag without a confirmation card
         return {"status": task["status"], "reconciliationRequired": task["flag"]}
     def check_task(e, t):
         waiting = task["status"] in {"AWAITING_APPROVAL", "AWAITING_INPUT"}
@@ -756,14 +797,16 @@ def run_sequence(case, types):
         about = next((c for c in cards if any(str(n) not in task["recorded"] for n in c)), [])
         return {"status": task["status"], "reconciliationRequired": task["flag"], "card": card, "about": about, "waitUntil": task["waitUntil"], "notices": list(task["notices"])}
 
-    # One of the two candidates for a held write: it is ended at once instead of after 30 seconds (server candidate). Which one is undecided, so both are replayed.
+    # A held write is ended at once when it would be delivered, not after 30 seconds (B proposed, A and C agreed on 2027-01-02).
     # Only a write that was never sent is canceled. One that was sent may have run.
-    def cancel_held(e, t):
-        writes_blocked()  # Judging the task saves the flag, whether or not a write is held
+    def end_held_writes():
         held = [c for c in commands.values() if c["isWrite"] and c["status"] == "PENDING" and writes_blocked(c["id"])]
         for c in held:
             c["status"] = "CANCELED"
-        return {"canceled": [c["id"] for c in held], "reconciliationRequired": task["flag"]}
+        return held
+    def cancel_held(e, t):
+        writes_blocked()  # Judging the task saves the flag, whether or not a write is held
+        return {"canceled": [c["id"] for c in end_held_writes()], "reconciliationRequired": task["flag"]}
 
     def other_task(e, t):
         task["otherTaskAt"] = t
@@ -812,8 +855,10 @@ def validate_sprint2(data):
         "executionBudget": expected_execution_budget,
         "timeouts": lambda c: expected_timeout(c, commands[c["commandId"]]),
         "historySteps": expected_history_step,
+        "modelHistoryCodes": expected_model_history_code,
         "screenEvidence": expected_screen_evidence,
         "revocations": expected_revocation,
+        "accountDeletions": expected_account_deletion,
         "receiptReplays": expected_replay,
         "briefing": expected_briefing,
         "settingChanges": expected_setting_change,
@@ -1223,7 +1268,7 @@ def check_rejects_corrupt_examples(data):
         ("site is revoked after the plan is closed", lambda x: find_case(x, "SITE_CANNOT_BE_REVOKED_AFTER_THE_PLAN_IS_CLOSED")["events"][1]["expect"].update(httpStatus=204)),
         ("site stays locked after the answer", lambda x: find_case(x, "SITE_CANNOT_BE_REVOKED_AFTER_THE_PLAN_IS_CLOSED")["events"][5]["expect"].update(httpStatus=409)),
         ("revocation looks for an approved plan", lambda x: find_case(x, "REVOKE_AFTER_THE_PLANS_WERE_REPLACED_AND_CLOSED")["expected"].update(current=204)),
-        ("turning on leaves an approved task without the flag", lambda x: find_case(x, "TURNING_ON_P2_CHECKS_AN_APPROVED_TASK")["events"][0]["expect"].update(reconciliationRequired=False)),
+        ("turning on saves the flag without a card", lambda x: find_case(x, "TURNING_ON_P2_CHECKS_AN_APPROVED_TASK")["events"][0]["expect"].update(reconciliationRequired=True)),
         ("submit of an earlier approval ends an unsubmitted one", lambda x: find_case(x, "TURNING_ON_P2_CHECKS_AN_APPROVED_TASK")["events"][7].update(option="APPLIED", expect={"status": "COMPLETED", "reconciliationRequired": False})),
         ("waiting submit is delivered beside an earlier unproven one", lambda x: find_case(x, "WAITING_SUBMIT_IS_NOT_DELIVERED_BESIDE_AN_EARLIER_UNPROVEN_SUBMIT")["events"][0]["expect"].update(delivered=605)),
         ("submit sent once is sent again beside an earlier unproven one", lambda x: find_case(x, "SUBMIT_SENT_ONCE_IS_NOT_SENT_AGAIN_BESIDE_AN_EARLIER_UNPROVEN_SUBMIT")["events"][0]["expect"].update(delivered=605)),
@@ -1247,6 +1292,34 @@ def check_rejects_corrupt_examples(data):
         ("sent submit is canceled as unsent", lambda x: find_case(x, "SENT_SUBMIT_IS_NOT_ENDED_AT_ONCE")["events"][0]["expect"].update(canceled=[605])),
         ("submit is ended after one proven failure", lambda x: find_case(x, "SUBMIT_AFTER_ONE_DELIVERY_IS_NOT_ENDED_AT_ONCE")["events"][0]["expect"].update(canceled=[605])),
         ("untrusted count is read as proof", lambda x: find_case(x, "FAILURE_IS_ASKED_ABOUT_WHEN_THE_COUNT_IS_NOT_TRUSTED")["expected"].update(cards=[[605]])),
+        ("held submit waits for the 30 seconds", lambda x: find_case(x, "WAITING_SUBMIT_IS_NOT_DELIVERED_BESIDE_AN_EARLIER_UNPROVEN_SUBMIT")["events"][1]["expect"].update(expired={"605": "COMMAND_EXPIRED"})),
+        ("held submit does not save the flag", lambda x: find_case(x, "WAITING_SUBMIT_IS_NOT_DELIVERED_BESIDE_AN_EARLIER_UNPROVEN_SUBMIT")["expected"].update(reconciliationRequired=False)),
+        ("model is told to try the submit again", lambda x: find_case(x, "REDELIVERED_SUBMIT_PAGE_LOAD_FAILED_IS_TOLD_AS_UNKNOWN")["expected"].update(modelErrorCode="PAGE_LOAD_FAILED")),
+        ("stored code is changed with the model record", lambda x: find_case(x, "REDELIVERED_SUBMIT_ELEMENT_NOT_FOUND_IS_TOLD_AS_UNKNOWN")["expected"].update(storedErrorCode="RESULT_UNKNOWN")),
+        ("stored code is not what the phone answered", lambda x: find_case(x, "REDELIVERED_SUBMIT_ELEMENT_NOT_FOUND_IS_TOLD_AS_UNKNOWN").update(storedErrorCode="RESULT_UNKNOWN", expected={"storedErrorCode": "RESULT_UNKNOWN", "modelErrorCode": "RESULT_UNKNOWN"})),
+        ("unknown count is told as a plain failure", lambda x: find_case(x, "SUBMIT_FAILURE_OF_UNKNOWN_COUNT_IS_TOLD_AS_UNKNOWN")["expected"].update(modelErrorCode="SCREEN_CHANGED")),
+        ("proven failure is told as unknown", lambda x: find_case(x, "SUBMIT_FAILURE_AFTER_ONE_DELIVERY_KEEPS_ITS_CODE")["expected"].update(modelErrorCode="RESULT_UNKNOWN")),
+        ("field failure is told as unknown", lambda x: find_case(x, "REDELIVERED_FIELD_FAILURE_KEEPS_ITS_CODE")["expected"].update(modelErrorCode="RESULT_UNKNOWN")),
+        ("link failure is told as unknown", lambda x: find_case(x, "REDELIVERED_LINK_FAILURE_KEEPS_ITS_CODE")["expected"].update(modelErrorCode="RESULT_UNKNOWN")),
+        ("unsent submit is told as unknown", lambda x: find_case(x, "SUBMIT_THAT_WAS_NEVER_SENT_KEEPS_ITS_CODE")["expected"].update(modelErrorCode="RESULT_UNKNOWN")),
+        ("model record changes before P2", lambda x: find_case(x, "REDELIVERED_SUBMIT_FAILURE_BEFORE_P2_KEEPS_ITS_CODE")["expected"].update(modelErrorCode="RESULT_UNKNOWN")),
+        ("revocation refuses a waiting approval", lambda x: find_case(x, "REVOKE_BEFORE_THE_CARD_IS_CHANGED_CANCELS_AND_TELLS_BOTH_FACTS")["events"][0]["expect"].update(httpStatus=409)),
+        ("revocation loses the flag", lambda x: find_case(x, "REVOKE_BEFORE_THE_CARD_IS_CHANGED_CANCELS_AND_TELLS_BOTH_FACTS")["expected"].update(reconciliationRequired=False)),
+        ("revocation notice says one fact only", lambda x: find_case(x, "REVOKE_BEFORE_THE_CARD_IS_CHANGED_CANCELS_AND_TELLS_BOTH_FACTS")["events"][1]["expect"].update(notices=["CLOSED_PLAN_NOT_SUBMITTED"])),
+        ("revocation marks a proven failure as unknown", lambda x: find_case(x, "REVOKE_BEFORE_THE_CARD_IS_CHANGED_AFTER_ONE_DELIVERY")["events"][1]["expect"].update(reconciliationRequired=True, notices=["EARLIER_SUBMIT_UNKNOWN", "CLOSED_PLAN_NOT_SUBMITTED"])),
+        ("revocation looks at the saved flag only", lambda x: find_case(x, "REVOKE_IS_REFUSED_BEFORE_THE_FLAG_IS_SAVED_IN_AN_APPROVED_TASK")["events"][0]["expect"].update(httpStatus=204)),
+        ("refused revocation saves the flag", lambda x: find_case(x, "REVOKE_IS_REFUSED_BEFORE_THE_FLAG_IS_SAVED_IN_AN_APPROVED_TASK")["events"][1]["expect"].update(reconciliationRequired=True)),
+        ("revocation passes beside another card", lambda x: find_case(x, "REVOKE_IS_REFUSED_BEFORE_THE_FLAG_IS_SAVED_BESIDE_ANOTHER_CARD")["events"][0]["expect"].update(httpStatus=204)),
+        ("revocation is refused after one proven failure", lambda x: find_case(x, "REVOKE_AFTER_ONE_DELIVERY_IN_AN_APPROVED_TASK")["events"][0]["expect"].update(httpStatus=409)),
+        ("account is deleted while a submit is confirmed", lambda x: find_case(x, "DELETE_ACCOUNT_WHILE_CONFIRMING")["expected"].update(httpStatus=204, code=None, recordsKept=False)),
+        ("ended task blocks the account deletion", lambda x: find_case(x, "DELETE_ACCOUNT_AFTER_THE_TASK_ENDED_UNCONFIRMED")["expected"].update(httpStatus=409, code="EXECUTION_IN_PROGRESS", recordsKept=True)),
+        ("account deletion before the flag is saved is judged", lambda x: find_case(x, "DELETE_ACCOUNT_AFTER_ONE_PROVEN_FAILURE")["writes"][0].update(deliveries=2)),
+        ("account deletion before the flag is saved is refused without a decision", lambda x: find_case(x, "DELETE_ACCOUNT_WHILE_CONFIRMING").update(reconciliationRequired=False)),
+        ("different earlier answers keep waiting", lambda x: find_case(x, "DIFFERENT_ANSWERS_ABOUT_EARLIER_LOOK_ALIKES_FOLLOW_THE_LAST")["expected"].update(taskStatus="AWAITING_INPUT", reconciliationRequired=True)),
+        ("unmatched earlier result is not told", lambda x: find_case(x, "DIFFERENT_ANSWERS_ABOUT_EARLIER_LOOK_ALIKES_FOLLOW_THE_LAST")["expected"].pop("notice")),
+        ("earlier answer decides the end", lambda x: find_case(x, "DIFFERENT_ANSWERS_INSIDE_AN_EARLIER_APPROVAL_FOLLOW_THE_LAST")["events"][2]["expect"].update(taskStatus="COMPLETED")),
+        ("different answers about two targets of the last approval are judged", lambda x: [w.update(planVersion=1) for w in find_case(x, "TWO_TARGETS_ARE_ASKED_IN_TURN")["writes"]]),
+        ("unclear last answer ends the task", lambda x: find_case(x, "ONE_EARLIER_LOOK_ALIKE_WITH_ANOTHER_ANSWER_IS_ENOUGH_TO_WAIT")["events"][2]["expect"].update(taskStatus="COMPLETED", reconciliationRequired=False, card=None, about=[], expiresAt=None)),
         ("duplicate case name", lambda x: x["negativeCases"].append({"case": "RESUME_TWICE"})),
     ]
     for description, mutate in mutations:
